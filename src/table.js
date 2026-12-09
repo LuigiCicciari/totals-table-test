@@ -11,8 +11,13 @@
   const FREEZE_MAX = 0.6;
   const MAX_LEVELS = 3;
   const NUL = '\u0000null';
+  const ROW_PX = { compact: 22, normal: 26, roomy: 32, tall: 64 };
+  // Row height in pixels; Custom ignores text size, the named heights grow 2px for large text.
+  const rowPx = s => s.density === 'custom' ? s.rowPx : (ROW_PX[s.density] || 26) + (s.size === 'large' ? 2 : 0);
+  // How many stacked lines fit in a row of this height.
+  const linesFit = (h, size) => Math.max(1, Math.floor((h - 6) / (size === 'large' ? 17 : size === 'small' ? 14 : 15)));
   // Semantic version (MAJOR.MINOR.PATCH); see CHANGELOG.md. The ?v= tags in the HTML are only for browser caches.
-  const VERSION = '1.7.15';
+  const VERSION = '1.8.0';
   const calcKey = d => d.kind === 'rank' ? '__rank:' + (d.dir || 'desc') + ':' + d.src : d.kind === 'run' || d.kind === 'pgrp' ? '__' + d.kind + ':' + d.src : '__' + d.kind + ':' + d.src + '|' + d.other;
 
   function defaults() {
@@ -48,8 +53,10 @@
       colFormat: {},
       // Per column: hide it while a parameter has one of these values, e.g. { param: 'Show Discount', values: 'False' }.
       hideWhen: {},
+      // Per column: up to two more fields shown under its value, e.g. { lines: [{ kind: 'value', field: 'SUM(Profit)' }] }.
+      columnTypes: {},
       // Whole-table look. The defaults are the original design, so nothing changes until an author sets something.
-      style: { size: 'normal', density: 'normal', text: '#1f2328', headBg: '#f6f8fa', headText: '#1f2328', headBold: true, headWrap: false, lines: 'both', banding: true, totBg: '#fbfbfc', totBold: true, subBg: '#f3f5f8', subBold: true, neg: '', accent: '#1f6feb' },
+      style: { size: 'normal', density: 'normal', rowPx: 48, text: '#1f2328', headBg: '#f6f8fa', headText: '#1f2328', headBold: true, headWrap: false, lines: 'both', banding: true, totBg: '#fbfbfc', totBold: true, subBg: '#f3f5f8', subBold: true, neg: '', accent: '#1f6feb' },
       layout: { order: [], hidden: [], widths: {}, labels: {}, freeze: 'auto', sort: null, groupBy: null, pct: [], calc: [], cfOff: [], hideGroups: false, topN: null, weights: {}, collapseLevels: [] }
     };
   }
@@ -96,6 +103,12 @@
       if ('dec' in f && f.dec !== '' && f.dec != null && !(Number.isInteger(n) && n >= 0 && n <= 20)) delete f.dec;
     }
     out.hideWhen = objMap(saved.hideWhen);
+    out.columnTypes = {};
+    for (const [k, v] of Object.entries(objMap(saved.columnTypes))) {
+      const lines = (Array.isArray(v.lines) ? v.lines : []).filter(l => l && l.kind === 'value' && typeof l.field === 'string' && l.field && l.field !== k)
+        .slice(0, 2).map(l => ({ kind: 'value', field: l.field }));
+      if (lines.length) out.columnTypes[k] = v.header === 'all' ? { lines, header: 'all' } : { lines };
+    }
     out.noneValues = Array.isArray(saved.noneValues) ? saved.noneValues.filter(x => typeof x === 'string') : defaults().noneValues;
     // Totals rules are checked as on import; a rule that fails is dropped and the rest still apply.
     const doc = out.rules && typeof out.rules === 'object' ? out.rules.doc : null;
@@ -110,6 +123,9 @@
     for (const k of Object.keys(out.style)) {
       if (typeof defaults().style[k] === 'string' && /^#/.test(defaults().style[k]) && !/^#[0-9a-f]{6}$/i.test(String(out.style[k]))) out.style[k] = defaults().style[k];
     }
+    const px = Math.round(Number(out.style.rowPx));
+    out.style.rowPx = px >= 40 && px <= 200 ? px : 48;
+    if (!Object.prototype.hasOwnProperty.call(ROW_PX, out.style.density) && out.style.density !== 'custom') out.style.density = 'normal';
     return out;
   }
 
@@ -201,7 +217,8 @@
     applyStyle() {
       const s = this.cfg.style;
       const set = (el, k, v) => el.style.setProperty(k, v);
-      this.rowH = ({ compact: 22, normal: 26, roomy: 32 }[s.density] || 26) + (s.size === 'large' ? 2 : 0);
+      this.rowH = rowPx(s);
+      this.lineFit = linesFit(this.rowH, s.size);
       set(this.el, '--tp-row-h', this.rowH + 'px');
       set(this.el, '--tp-text', s.text);
       set(this.el, '--tp-accent', s.accent);
@@ -484,6 +501,63 @@
 
     colDef(key) { return this.store.columns.find(c => c.key === key); }
 
+    // ---------- stacked cells ----------
+
+    // Which columns show more fields under their value, and the set of those fields. A field shown under
+    // another column is hidden as a column of its own; a column that is itself shown under another loses its lines.
+    stackMap() {
+      const st = this.store;
+      const sig = JSON.stringify(this.cfg.columnTypes);
+      if (this.stackFor === st && this.stackSig === sig && this.stackN === st.columns.length) return this.stackRes;
+      const cand = new Map();
+      for (const c of st.columns) {
+        const t = !c.virtual && this.cfg.columnTypes[c.key];
+        if (!t) continue;
+        const list = [];
+        for (const l of t.lines) {
+          const x = this.colDef(l.field);
+          const ok = x && (!x.virtual || ((x.vkind === 'pct' || x.vkind === 'pgrp') && x.srcKey === c.key));
+          if (ok && x.key !== c.key && !list.includes(x)) list.push(x);
+        }
+        if (list.length) cand.set(c.key, list);
+      }
+      const used = new Set();
+      for (const list of cand.values()) for (const x of list) used.add(x.key);
+      const map = new Map(), ins = new Set();
+      for (const [k, list] of cand) if (!used.has(k)) { map.set(k, list); for (const x of list) ins.add(x.key); }
+      this.stackFor = st; this.stackSig = sig; this.stackN = st.columns.length;
+      this.stackRes = { map, ins };
+      return this.stackRes;
+    }
+
+    // The columns that need totals: those on screen and the fields stacked under them.
+    withStackIns(cols) {
+      const m = this.stackMap().map;
+      const out = cols.slice();
+      for (const c of cols) for (const x of m.get(c.key) || []) if (!out.includes(x)) out.push(x);
+      return out;
+    }
+
+    // A stacked cell's inner HTML: line 1, then each extra line in smaller text. Lines that don't fit the row
+    // height are still read by screen readers, as are the extra lines' names.
+    stackHtml(first, lines) {
+      const fit = this.lineFit || 1;
+      // Line 1 may wrap onto the space the other lines leave, like a long station name.
+      const room = fit - lines.length;
+      return (room > 1 ? `<span class="tp-ln w" style="-webkit-line-clamp:${room}">${first}</span>` : `<span class="tp-ln">${first}</span>`) + lines.map((l, k) => {
+        const sr = `<span class="tp-sr">, ${esc(l.label)}: </span>`;
+        return k + 1 < fit ? `<span class="tp-ln s${l.cls || ''}">${sr}${l.h}</span>` : `<span class="tp-sr">, ${esc(l.label)}: ${l.h}</span>`;
+      }).join('');
+    }
+
+    // Extra lines for a total or subtotal row, from each field's own total.
+    stackTotals(list, tot) {
+      return list.map(x => {
+        const v = this.hasTotal(x) ? tot[x.key] : null;
+        return { label: x.label || this.labelFor(x), h: v == null ? '' : esc(this.totText(x, v)), cls: this.negCls(x, v) };
+      });
+    }
+
     // The weight column chosen for a number column's total, when the author allows weighted averages.
     weightFor(c) {
       if (!this.cfg.viewerWeights || c.virtual) return null;
@@ -510,6 +584,13 @@
       for (const d of lay.calc || []) {
         if (!num(d.src) || ((d.kind === 'diff' || d.kind === 'pdiff') && !num(d.other))) continue;
         out.push(Object.assign({ key: calcKey(d) }, d));
+      }
+      // A stacked line can be a column's own % of total or % of group.
+      for (const [host, t] of Object.entries(this.cfg.columnTypes)) {
+        for (const l of t.lines) {
+          const m = /^__(pct|pgrp):(.+)$/.exec(l.field);
+          if (m && m[2] === host && num(host) && !out.some(d => d.key === l.field)) out.push({ kind: m[1], src: host, key: l.field });
+        }
       }
       return out;
     }
@@ -648,10 +729,16 @@
     // A column hides itself when its header parameter is set to "(none)", or when its "Hide when" rule matches the
     // chosen parameter's current value. Table calculation columns follow the column they're based on.
     autoHidden(col) {
+      if (col.virtual && this.stackMap().ins.has(col.key)) return true;
       if (col.virtual) {
         const src = this.colDef(col.srcKey), oth = col.otherKey && this.colDef(col.otherKey);
         return (!!src && this.autoHidden(src)) || (!!oth && this.autoHidden(oth));
       }
+      return this.stackMap().ins.has(col.key) || this.ownHidden(col);
+    }
+
+    // Hidden by its own parameter or "Hide when" rule; a stacked line hidden this way is left out of its cell.
+    ownHidden(col) {
       const rule = this.cfg.hideWhen && this.cfg.hideWhen[col.key];
       if (rule && rule.param && rule.values) {
         const p = this.params.find(x => x.name.toLowerCase() === String(rule.param).toLowerCase());
@@ -718,6 +805,12 @@
         if (c.frozen) left += c.w;
       });
       this.frozenWidth = left;
+      const sm = this.stackMap().map;
+      const stk = cols.map(c => {
+        const list = (sm.get(c.key) || []).filter(x => x.virtual || !this.ownHidden(x));
+        list.forEach(x => { x.label = this.labelFor(x); });
+        return list.length ? list : null;
+      });
       // Table filters belong to what a column shows: hiding the column, or switching its field with a parameter, drops them.
       const shownNow = {};
       for (const c of cols) if (!c.virtual) { const p = this.paramFor(c); shownNow[c.key] = p ? p.value : ''; }
@@ -734,7 +827,7 @@
       this.computeCfStats(cols, idx);
       const disp = this.groupRows(cols, idx, this.groupKeys());
       this.fillRunning(cols, idx);
-      this.view = { cols, idx, disp, totals, nFrozen, spans: this.groupSpans(cols) };
+      this.view = { cols, idx, disp, totals, nFrozen, stk, spans: this.groupSpans(cols) };
     }
 
     // ---------- column groups ----------
@@ -829,7 +922,7 @@
       if (this.search) {
         const q = this.search.toLowerCase();
         // Matches what each cell shows, so a link labeled "View" isn't found by its hidden address.
-        const shown = cols.filter(c => !c.virtual).map(c => {
+        const shown = this.withStackIns(cols).filter(c => !c.virtual).map(c => {
           const l = this.linkFor(c);
           return l && l.label ? i => this.shownText(c, i) : (f => i => f[i])(st.fmt[c.key]);
         });
@@ -940,13 +1033,13 @@
       if (wk) return { type: 'wavg', weightKey: wk, source: 'weight', text: 'Average weighted by ' + this.labelFor(this.colDef(wk)) };
       const t = R.resolveTotal(this.withShown(c), this.store.columns.filter(x => !x.virtual).map(x => this.withShown(x)), this.cfg.rules && this.cfg.rules.doc, this.cfg.totalOverrides[c.key]);
       // A part hidden by its parameter is never named by that parameter's "(none)" value.
-      t.text = R.describeTotal(t, this.store.columns.map(x => ({ key: x.key, name: !x.virtual && this.autoHidden(x) ? 'a hidden column' : this.labelFor(x) })));
+      t.text = R.describeTotal(t, this.store.columns.map(x => ({ key: x.key, name: !x.virtual && this.autoHidden(x) && !this.stackMap().ins.has(x.key) ? 'a hidden column' : this.labelFor(x) })));
       return t;
     }
 
     computeTotals(cols, idx) {
       const out = {};
-      for (const c of cols) {
+      for (const c of this.withStackIns(cols)) {
         if (!c.isNum && c.virtual) continue;
         c.total = this.totalSpec(c);
         if (c.isNum || R.isCountTotal(c.total)) out[c.key] = this.totalOf(c, idx);
@@ -1012,6 +1105,7 @@
       // Date columns order their groups by date, not by the text of the date.
       const byLabel = (a, b) => a.sv != null && b.sv != null ? a.sv - b.sv : collator.compare(a.label, b.label);
       const nullLast = (a, b) => (a.isNull ? 1 : 0) - (b.isNull ? 1 : 0);
+      const tcols = this.withStackIns(cols);
       const build = (rows, level, prefix) => {
         const gc = gcs[level];
         const fmt = this.store.fmt[gc.key];
@@ -1026,7 +1120,7 @@
         const list = Array.from(map.values());
         for (const g of list) {
           g.totals = {};
-          for (const c of cols) if (this.hasTotal(c)) g.totals[c.key] = this.totalOf(c, g.rows, rows);
+          for (const c of tcols) if (this.hasTotal(c)) g.totals[c.key] = this.totalOf(c, g.rows, rows);
           if (level + 1 < gcs.length) g.children = build(g.rows, level + 1, g.key + '\u0001');
           else g.top = this.topFor(g.rows, g.key, level + 1, cols);
         }
@@ -1097,7 +1191,7 @@
       const { shown, other } = this.topSplit(rows, t);
       if (!other.length) return { shown, node: null };
       const node = { type: 'group', isOther: true, key: '\u0002other\u0001' + key, label: 'Other', rows: other, level, colKey: this.otherLabelKey(cols), totals: {} };
-      for (const c of cols) if (this.hasTotal(c)) node.totals[c.key] = this.totalOf(c, other, rows);
+      for (const c of this.withStackIns(cols)) if (this.hasTotal(c)) node.totals[c.key] = this.totalOf(c, other, rows);
       return { shown, node };
     }
 
@@ -1506,8 +1600,14 @@
         const ariaSort = sort && si === 0 ? ` aria-sort="${sort.dir === 'desc' ? 'descending' : 'ascending'}"` : '';
         const wtd = c.isNum && c.total && c.total.type === 'wavg';
         const desc = !c.virtual && this.cfg.descriptions[c.key];
-        h += `<div ${this.cellAttrs(c, 'tp-h', '', 'columnheader')} data-i="${i}" aria-label="${esc(c.label + (wtd ? ', weighted average total' : '') + (sort && sorts.length > 1 ? ', sort ' + (si + 1) + ' of ' + sorts.length : ''))}"${ariaSort}${desc ? ` aria-description="${esc(desc)}"` : ''} title="${esc(c.label + (p && this.authoring ? ' (from parameter ' + p.name + ')' : '') + (desc ? '\n' + desc : '') + (how ? '\n' + how : '') + sortTip)}">` +
-          `<span class="tp-hl">${esc(c.label)}${wtd ? '<span class="tp-wtd" aria-hidden="true">wtd</span>' : ''}<span aria-hidden="true">${arrow}</span></span>` +
+        const sl = this.view.stk[i];
+        const under = sl ? sl.map(x => x.label).join(', ') : '';
+        const head = `${esc(c.label)}${wtd ? '<span class="tp-wtd" aria-hidden="true">wtd</span>' : ''}<span aria-hidden="true">${arrow}</span>`;
+        // A stacked column's header shows its own name only, unless the author asks for every line's name.
+        const fit = this.lineFit || 1;
+        const all = sl && fit > 1 && (this.cfg.columnTypes[c.key] || {}).header === 'all';
+        h += `<div ${this.cellAttrs(c, 'tp-h' + (all ? ' stk' : ''), '', 'columnheader')} data-i="${i}" aria-label="${esc(c.label + (under ? ', with ' + under : '') + (wtd ? ', weighted average total' : '') + (sort && sorts.length > 1 ? ', sort ' + (si + 1) + ' of ' + sorts.length : ''))}"${ariaSort}${desc ? ` aria-description="${esc(desc)}"` : ''} title="${esc(c.label + (p && this.authoring ? ' (from parameter ' + p.name + ')' : '') + (under ? '\nUnder it: ' + under : '') + (desc ? '\n' + desc : '') + (how ? '\n' + how : '') + sortTip)}">` +
+          `<span class="tp-hl">${all ? `<span class="tp-ln">${head}</span>` + sl.slice(0, fit - 1).map(x => `<span class="tp-ln s" aria-hidden="true">${esc(x.label)}</span>`).join('') : head}</span>` +
           `<button class="tp-hm" type="button" tabindex="-1" data-i="${i}" aria-label="Column menu for ${esc(c.label)}">▾</button>` +
           (canEdit ? `<span class="tp-rz" data-i="${i}"></span>` : '') + '</div>';
       });
@@ -1534,7 +1634,7 @@
         host.appendChild(fz);
       }
 
-      const show = this.cfg.totals.show && cols.some(c => this.hasTotal(c));
+      const show = this.totalsShown();
       const loc = this.cfg.totals.location;
       const totHtml = show ? this.totalsHtml(totals, this.totalWord(), 'tp-trow') : '';
       this.totTop.innerHTML = loc === 'top' ? totHtml : '';
@@ -1548,15 +1648,20 @@
       const k = this.cfg.totals.location === 'top' ? this.navPre().indexOf('tt') : this.navPre().length + Math.max(1, this.view.disp.length);
       let h = `<div class="${cls}" role="row" aria-rowindex="${k + 1}">`;
       const tint = loading ? '' : this.rowTint(cols.map(c => this.hasTotal(c) ? this.cellFormat(c, tot[c.key], true) : null));
-      cols.forEach(c => {
+      cols.forEach((c, j) => {
+        const sl = !loading && this.view.stk[j];
         if (c.key === tot.__label || (!tot.__label && c === cols[0] && !this.hasTotal(c))) {
-          h += `<div ${this.cellAttrs(c, '', tint)}>${esc(label)}</div>`;
+          h += sl ? `<div ${this.cellAttrs(c, (this.lineFit || 1) > 1 ? 'stk' : '', tint)}>${this.stackHtml(esc(label), this.stackTotals(sl, tot))}</div>` : `<div ${this.cellAttrs(c, '', tint)}>${esc(label)}</div>`;
+        } else if (sl) {
+          const v = this.hasTotal(c) ? tot[c.key] : null;
+          const f = v == null ? null : this.cellFormat(c, v, true);
+          const first = v == null ? '' : this.cfInner(f, esc(this.totText(c, v)));
+          const title = [c].concat(sl).filter(x => this.hasTotal(x)).map(x => this.totTitle(x) && x.label + ': ' + this.totTitle(x)).filter(Boolean).join('\n');
+          h += `<div ${this.cellAttrs(c, ((this.lineFit || 1) > 1 ? 'stk' : '') + (f ? ' cf' : '') + this.negCls(c, v), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.stackHtml(first, this.stackTotals(sl, tot))}</div>`;
         } else if (this.hasTotal(c)) {
           const v = tot[c.key];
           const text = loading ? '…' : v == null ? '' : (!tot.__label && c === cols[0] ? label + ' · ' : '') + this.totText(c, v);
-          // Which rule produced a total, and why one is blank, are author notes.
-          const title = !c.total ? '' : !this.authoring ? (c.total.problem ? '' : c.total.text)
-            : c.total.text + (c.total.problem ? ': ' + c.total.problem : '') + (c.total.note ? '. ' + c.total.note : '') + (c.total.source === 'override' ? ' (set for this column)' : c.total.source === 'rule' ? ' (' + c.total.label + ')' : '');
+          const title = this.totTitle(c);
           const f = loading ? null : this.cellFormat(c, v, true);
           h += `<div ${this.cellAttrs(c, (c.total && c.total.problem ? 'warn' : '') + (f ? ' cf' : '') + (loading ? '' : this.negCls(c, v)), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.cfInner(f, esc(text))}</div>`;
         } else {
@@ -1564,6 +1669,14 @@
         }
       });
       return h + '</div>';
+    }
+
+    // Which rule produced a total, and why one is blank, are author notes.
+    totTitle(c) {
+      const t = c.total;
+      if (!t) return '';
+      if (!this.authoring) return t.problem ? '' : t.text;
+      return t.text + (t.problem ? ': ' + t.problem : '') + (t.note ? '. ' + t.note : '') + (t.source === 'override' ? ' (set for this column)' : t.source === 'rule' ? ' (' + t.label + ')' : '');
     }
 
     // The row color from the leftmost column with a whole-row rule, as a style; '' when none applies.
@@ -1599,6 +1712,8 @@
       const cfCols = cols.map(c => { const r = this.cfg.cf[c.key]; return !!(r && r.type && (c.isNum ? r.type !== 'values' : r.type === 'values' || r.type === 'dups')); });
       const reds = cols.map(c => !!(c.isNum && c.spec && c.spec.red));
       const rg = this.normRange();
+      const stk = this.view.stk;
+      const stkCls = (this.lineFit || 1) > 1 ? 'stk ' : '';
       const q = this.search ? this.search.toLowerCase() : '';
       const mark = (j, v) => {
         if (!q || cols[j].virtual) return esc(v);
@@ -1636,7 +1751,16 @@
           const gTint = this.rowTint(cols.map(c => this.hasTotal(c) && c.key !== d.colKey ? this.cellFormat(c, d.totals[c.key], true) : null));
           h += `<div class="tp-row tp-grp l${d.level}${d.isOther ? ' tp-other' : ''}${gTint ? ' rowcf' : ''}" role="row" aria-rowindex="${base + r}" data-r="${r}"${gTint ? ` style="--tp-rowcf:${gTint.slice(17, -1)}"` : ''}>`;
           cols.forEach((c, j) => {
-            if (c.key === d.colKey) h += `<div ${this.cellAttrs(c)} aria-expanded="${open}" data-c="${j}"><span class="tp-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>${esc(d.label)} <span class="tp-cnt">(${d.rows.length.toLocaleString()})</span></div>`;
+            if (c.key === d.colKey) {
+              const lab = `<span class="tp-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>${esc(d.label)} <span class="tp-cnt">(${d.rows.length.toLocaleString()})</span>`;
+              h += `<div ${this.cellAttrs(c, stk[j] ? stkCls : '')} aria-expanded="${open}" data-c="${j}">${stk[j] ? this.stackHtml(lab, this.stackTotals(stk[j], d.totals)) : lab}</div>`;
+            }
+            else if (stk[j]) {
+              const gv = this.hasTotal(c) ? d.totals[c.key] : null;
+              const f = gv == null ? null : this.cellFormat(c, gv, true);
+              const first = gv == null ? '' : this.cfInner(f, esc(this.totText(c, gv)));
+              h += `<div ${this.cellAttrs(c, stkCls + (f ? ' cf' : '') + this.negCls(c, gv), f && f.style)} data-c="${j}">${this.stackHtml(first, this.stackTotals(stk[j], d.totals))}</div>`;
+            }
             else if (this.hasTotal(c)) {
               const gv = d.totals[c.key];
               const f = this.cellFormat(c, gv, true);
@@ -1666,7 +1790,11 @@
           // A repeated value is hidden on screen but still read by screen readers.
           const rep = hid && hid[j];
           if (rep) inner = `<span class="tp-sr">${v == null ? nulls[j] : esc(v)}</span>`;
-          h += `<div ${this.cellAttrs(cols[j], (v == null ? 'nul' : '') + (inRange ? ' rg' : '') + (f && !rep ? ' cf' : '') + (rep ? ' rep' : '') + (nextHid && nextHid[j] ? ' rpn' : '') + (reds[j] ? this.negCls(cols[j], st.raw[cols[j].key][d]) : ''), f && !rep ? f.style : '')} data-c="${j}">${inner}</div>`;
+          if (stk[j]) inner = this.stackHtml(v == null && !rep ? `<span class="tp-nulv">${inner}</span>` : inner, stk[j].map(x => {
+            const xv = st.fmt[x.key][d];
+            return { label: x.label, h: xv == null ? esc(this.nullFor(x)) : esc(xv), cls: (xv == null ? ' nul' : '') + (x.isNum ? this.negCls(x, st.raw[x.key][d]) : '') };
+          }));
+          h += `<div ${this.cellAttrs(cols[j], (stk[j] ? stkCls : '') + (v == null && !stk[j] ? 'nul' : '') + (inRange ? ' rg' : '') + (f && !rep ? ' cf' : '') + (rep ? ' rep' : '') + (nextHid && nextHid[j] ? ' rpn' : '') + (reds[j] ? this.negCls(cols[j], st.raw[cols[j].key][d]) : ''), f && !rep ? f.style : '')} data-c="${j}">${inner}</div>`;
         }
         h += '</div>';
       }
@@ -1841,7 +1969,7 @@
     }
 
     renderTotalsOnly() {
-      const show = this.cfg.totals.show && this.view.cols.some(c => this.hasTotal(c));
+      const show = this.totalsShown();
       const html = show ? this.totalsHtml(this.view.totals, this.totalWord(), 'tp-trow') : '';
       this.totTop.innerHTML = this.cfg.totals.location === 'top' ? html : '';
       this.totBottom.innerHTML = this.cfg.totals.location === 'bottom' ? html : '';
@@ -1913,12 +2041,27 @@
       const c = this.view.cols[i];
       if (!c || !this.canEditLayout()) return;
       const ctx = (this.measureCtx = this.measureCtx || document.createElement('canvas').getContext('2d'));
-      const fontOf = (el, weight) => { const cs = getComputedStyle(el); return (weight || cs.fontWeight) + ' ' + cs.fontSize + ' ' + cs.fontFamily; };
+      const fontOf = (el, weight, scale) => { const cs = getComputedStyle(el); return (weight || cs.fontWeight) + ' ' + parseFloat(cs.fontSize) * (scale || 1) + 'px ' + cs.fontFamily; };
       ctx.font = fontOf(this.el);
       const width = t => t ? ctx.measureText(String(t)).width : 0;
       let w = 0;
       const rows = this.view.idx;
       for (let k = 0; k < rows.length && k < 5000; k++) { const v = this.shownText(c, rows[k]); w = Math.max(w, width(v == null ? this.nullFor(c) : v)); }
+      // Lines stacked under the column are in smaller text (.88em, as in table.css).
+      const sl = this.view.stk[i] || [];
+      if (sl.length) {
+        const st = this.store;
+        ctx.font = fontOf(this.el, null, 0.88);
+        for (const x of sl) for (let k = 0; k < rows.length && k < 5000; k++) { const v = st.fmt[x.key][rows[k]]; w = Math.max(w, width(v == null ? this.nullFor(x) : v)); }
+        ctx.font = fontOf(this.el, 700, 0.88);
+        const tl = this.view.totals || {};
+        for (const x of sl) {
+          if (!this.hasTotal(x)) continue;
+          if (tl[x.key] != null) w = Math.max(w, width(this.totText(x, tl[x.key])));
+          for (const d of this.view.disp) if (typeof d === 'object' && d.totals[x.key] != null) w = Math.max(w, width(this.totText(x, d.totals[x.key])));
+        }
+        ctx.font = fontOf(this.el);
+      }
       const ds = this.flagsDups(c) && this.cfStats[c.key] && this.cfStats[c.key].counts;
       if (ds) { let mx = 0; for (const n of ds.values()) if (n > mx) mx = n; if (mx > 1) w += width('×' + mx.toLocaleString()) + 6; }
       ctx.font = fontOf(this.el, 700);
@@ -1932,7 +2075,10 @@
       const hc = this.head.querySelector(`.tp-h[data-i="${i}"]`), hl = hc && hc.querySelector('.tp-hl');
       // The label stretches to fill the header, so its text is measured rather than the element.
       if (hl) ctx.font = fontOf(hl);
-      const head = hl ? Math.ceil(width(hl.textContent)) + (hc.offsetWidth - hl.clientWidth) + 2 : width(c.label) + 40;
+      // A header that names every stacked line is as wide as its widest line.
+      const parts = hl ? Array.from(hl.querySelectorAll(':scope > .tp-ln')) : [];
+      const hw = hl ? (parts.length ? Math.max(...parts.map(p => { ctx.font = fontOf(p); return width(p.textContent); })) : width(hl.textContent)) : 0;
+      const head = hl ? Math.ceil(hw) + (hc.offsetWidth - hl.clientWidth) + 2 : width(c.label) + 40;
       const nw = Math.round(Math.max(MIN_W, Math.min(600, Math.max(w + 18, head))));
       if (nw !== c.w) this.updateLayout({ widths: Object.assign({}, this.ownLayout().widths, { [c.key]: nw }) });
     }
@@ -2196,7 +2342,8 @@
 
     isDateCol(c) { return !!(c.isDate || (this.store && this.store.dates[c.key])); }
 
-    totalsShown() { return this.cfg.totals.show && this.view.cols.some(c => this.hasTotal(c)); }
+    // A totals row shows when any column, or any line stacked under one, has a total.
+    totalsShown() { return this.cfg.totals.show && this.view.cols.some((c, j) => this.hasTotal(c) || (this.view.stk[j] || []).some(x => this.hasTotal(x))); }
 
     navPre() {
       const a = [];
@@ -2417,13 +2564,15 @@
       // Text that starts like a formula gets a leading apostrophe, so pasting into a spreadsheet can't run it.
       // Also behind a leading quote: Excel drops quotes around pasted text, which would leave a formula.
       const safe = t => /^[\s"]*[=+\-@]/.test(t) ? "'" + t : t;
-      if (headers) lines.push(cols.slice(c0, c1 + 1).map(c => safe(String(c.label).replace(/[\t\r\n]+/g, ' '))).join('\t'));
+      // A stacked cell's extra fields are copied as columns of their own, right after it.
+      const ecols = [];
+      for (let j = c0; j <= c1; j++) ecols.push(cols[j], ...(this.view.stk[j] || []));
+      if (headers) lines.push(ecols.map(c => safe(String(c.label).replace(/[\t\r\n]+/g, ' '))).join('\t'));
       for (const r of rows) {
         const d = typeof r === 'object' ? r.i : disp[r];
         if (d && typeof d === 'object') {
           const vals = [];
-          for (let j = c0; j <= c1; j++) {
-            const c = cols[j];
+          for (const c of ecols) {
             const v = c.key === d.colKey ? d.label + (d.isOther ? ' (' + d.rows.length + ')' : '') : this.hasTotal(c) && d.totals[c.key] != null ? this.totText(c, d.totals[c.key]) : '';
             const t = String(v).replace(/[\t\r\n]+/g, ' ');
             vals.push(c.key === d.colKey ? safe(t) : t);
@@ -2433,10 +2582,10 @@
         }
         if (typeof d !== 'number') continue;
         const vals = [];
-        for (let j = c0; j <= c1; j++) {
-          const v = st.fmt[cols[j].key][d];
+        for (const c of ecols) {
+          const v = st.fmt[c.key][d];
           const t = v == null ? '' : v.replace(/[\t\r\n]+/g, ' ');
-          vals.push(cols[j].isNum ? t : safe(t));
+          vals.push(c.isNum ? t : safe(t));
         }
         lines.push(vals.join('\t'));
       }
@@ -3372,26 +3521,33 @@
       } else {
         rows = this.view.idx.map(i => ({ type: 'data', i }));
       }
+      // A stacked cell's extra fields go out as columns of their own, right after it, with their own formats.
+      const ecols = [], at = [];
+      cols.forEach((c, j) => { at.push(ecols.length); ecols.push(c); for (const x of this.view.stk[j] || []) ecols.push(x); });
+      at.push(ecols.length);
+      const lineKeys = new Set(ecols.filter(c => !cols.includes(c)).map(c => c.key));
       return {
         sheetName: this.ws.name,
-        columns: cols.map(c => { const o = (!c.virtual && this.cfg.colFormat[c.key]) || {}; return { key: c.key, label: c.label, spec: c.spec, excelFmt: c.excelFmt, totalFmt: this.isCountCol(c) ? '#,##0' : null, hideRepeats: !c.isNum && !c.virtual && !!this.cfg.hideRepeats[c.key] && !this.flagsDups(c), width: c.w, isNum: c.isNum, align: o.align || null, bold: !!o.bold }; }),
+        columns: ecols.map(c => { const o = (!c.virtual && this.cfg.colFormat[c.key]) || {}; return { key: c.key, label: c.label, spec: c.spec, excelFmt: c.excelFmt, totalFmt: this.isCountCol(c) ? '#,##0' : null, hideRepeats: !c.isNum && !c.virtual && !!this.cfg.hideRepeats[c.key] && !this.flagsDups(c), width: c.w || 110, isNum: c.isNum, align: o.align || null, bold: !!o.bold }; }),
         style: this.cfg.style,
         rows,
         value,
         totals,
         totalsLabelKey: totals.__label,
         totalsWord: this.totalWord(),
-        includeTotals: includeTotals && this.cfg.totals.show && cols.some(c => this.hasTotal(c)),
+        includeTotals: includeTotals && this.totalsShown(),
         includeSubtotals: this.cfg.export.subtotals,
         totalsLocation: this.cfg.totals.location,
-        frozenCols: nFrozen,
+        frozenCols: at[nFrozen],
         groupHeaders: this.view.spans ? this.view.spans.reduce((out, s) => {
           const last = out[out.length - 1];
-          if (last && last.label === s.label && last.end + 1 === s.start) last.end = s.end;
-          else out.push({ label: s.label, start: s.start, end: s.end });
+          const start = at[s.start], end = at[s.end + 1] - 1;
+          if (last && last.label === s.label && last.end + 1 === start) last.end = end;
+          else out.push({ label: s.label, start, end });
           return out;
         }, []).filter(s => s.label) : null,
-        format: (sc, v, isTotal) => this.cellFormat(this.colDef(sc.key), v, isTotal),
+        // Stacked lines get no conditional formatting on screen, so not in the file either.
+        format: (sc, v, isTotal) => lineKeys.has(sc.key) ? null : this.cellFormat(this.colDef(sc.key), v, isTotal),
         info: this.cfg.export.infoSheet ? this.downloadInfo() : null,
         barColumns: cols.filter(c => c.isNum && this.cfg.cf[c.key] && this.cfg.cf[c.key].type === 'bars' && !(this.layout.cfOff || []).includes(c.key)).map(c => ({ key: c.key, totals: !!this.cfg.cf[c.key].totals }))
       };
@@ -3579,6 +3735,7 @@
 
   window.TPDefaults = defaults;
   window.TPMergeConfig = mergeConfig;
+  window.TPRowPx = { rowPx, linesFit };
   if (document.getElementById('tp-root')) {
     const app = new TableApp(document.getElementById('tp-root'));
     window.__tpApp = app;
