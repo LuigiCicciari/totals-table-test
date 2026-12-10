@@ -2046,9 +2046,11 @@
       const width = t => t ? ctx.measureText(String(t)).width : 0;
       let w = 0;
       const rows = this.view.idx;
+      const sl = this.view.stk[i] || [];
+      // In a stacked cell the column's own value is semibold at 1.08em (table.css).
+      if (sl.length) ctx.font = fontOf(this.el, 600, 1.08);
       for (let k = 0; k < rows.length && k < 5000; k++) { const v = this.shownText(c, rows[k]); w = Math.max(w, width(v == null ? this.nullFor(c) : v)); }
       // Lines stacked under the column are in smaller text (.88em, as in table.css).
-      const sl = this.view.stk[i] || [];
       if (sl.length) {
         const st = this.store;
         ctx.font = fontOf(this.el, null, 0.88);
@@ -2064,7 +2066,7 @@
       }
       const ds = this.flagsDups(c) && this.cfStats[c.key] && this.cfStats[c.key].counts;
       if (ds) { let mx = 0; for (const n of ds.values()) if (n > mx) mx = n; if (mx > 1) w += width('×' + mx.toLocaleString()) + 6; }
-      ctx.font = fontOf(this.el, 700);
+      ctx.font = fontOf(this.el, 700, sl.length ? 1.08 : 1);
       const tot = this.view.totals && this.view.totals[c.key];
       if (tot != null) w = Math.max(w, width(this.totText(c, tot)));
       for (const d of this.view.disp) {

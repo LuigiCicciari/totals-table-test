@@ -5,7 +5,7 @@ All notable changes to Totals Table. Versions follow [Semantic Versioning](https
 ## 1.8.0 (2026-12-09)
 
 **New**
-- Stacked cells: a column can show up to two more lines in smaller text under its value, for example Profit under Profit Ratio, or Sales % of total under Sales. Set it in Format → Columns & totals → Second line (and Third line). Format says which fields now show inside the column instead of as columns of their own.
+- Stacked cells: a column can show up to two more lines in smaller text under its value, for example Profit under Profit Ratio, or Sales % of total under Sales. Set it in Format → Columns & totals → Second line (and Third line). Format says which fields now show inside the column instead of as columns of their own. In a stacked cell the column's own value is a little larger and semibold, and the lines under it are softer, so the main number stands out.
   - The list suggests the column's own % of total and % of group, and the two parts of its ratio total, before the other fields.
   - Show ratio parts under ratio columns sets up a whole sheet at once: name the field your ratios share (Sales, in Profit Ratio = Profit ÷ Sales) and each ratio column gets its other part underneath.
   - Each line totals and subtotals by its own rule, including Top N "Other" rows, so a ratio line totals from its parts and a % of group line shows each subtotal's share of the level above.
