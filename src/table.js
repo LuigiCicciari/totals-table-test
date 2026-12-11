@@ -17,7 +17,7 @@
   // How many stacked lines fit in a row of this height.
   const linesFit = (h, size) => Math.max(1, Math.floor((h - 6) / (size === 'large' ? 17 : size === 'small' ? 14 : 15)));
   // Semantic version (MAJOR.MINOR.PATCH); see CHANGELOG.md. The ?v= tags in the HTML are only for browser caches.
-  const VERSION = '1.8.0';
+  const VERSION = '1.8.1';
   const calcKey = d => d.kind === 'rank' ? '__rank:' + (d.dir || 'desc') + ':' + d.src : d.kind === 'run' || d.kind === 'pgrp' ? '__' + d.kind + ':' + d.src : '__' + d.kind + ':' + d.src + '|' + d.other;
 
   function defaults() {
@@ -55,6 +55,9 @@
       hideWhen: {},
       // Per column: up to two more fields shown under its value, e.g. { lines: [{ kind: 'value', field: 'SUM(Profit)' }] }.
       columnTypes: Object.create(null),
+      // 'safe': a column the extension can't confidently total stays blank until the author sets it (tables from 1.8.1).
+      // 'legacy': saved before 1.8.1, so unknown columns keep totaling as Sum unless the author opts in.
+      totalsDefaults: 'safe',
       // Whole-table look. The defaults are the original design, so nothing changes until an author sets something.
       style: { size: 'normal', density: 'normal', rowPx: 48, text: '#1f2328', headBg: '#f6f8fa', headText: '#1f2328', headBold: true, headWrap: false, lines: 'both', banding: true, totBg: '#fbfbfc', totBold: true, subBg: '#f3f5f8', subBold: true, neg: '', accent: '#1f6feb' },
       layout: { order: [], hidden: [], widths: {}, labels: {}, freeze: 'auto', sort: null, groupBy: null, pct: [], calc: [], cfOff: [], hideGroups: false, topN: null, weights: {}, collapseLevels: [] }
@@ -103,6 +106,8 @@
       if ('dec' in f && f.dec !== '' && f.dec != null && !(Number.isInteger(n) && n >= 0 && n <= 20)) delete f.dec;
     }
     out.hideWhen = objMap(saved.hideWhen);
+    // Settings saved before 1.8.1 have no marker and keep their old totals.
+    out.totalsDefaults = saved.totalsDefaults === 'safe' ? 'safe' : 'legacy';
     // No prototype, so a field named "constructor" or "toString" never reads as a setting.
     out.columnTypes = Object.create(null);
     for (const [k, v] of Object.entries(objMap(saved.columnTypes))) {
@@ -246,7 +251,9 @@
     effSpec(c) {
       // A rule's format fills in whatever the column's own Format settings leave unset.
       const rf = !c.virtual && R.ruleFormat(this.withShown(c), this.cfg.rules && this.cfg.rules.doc);
-      const own = (!c.virtual && this.cfg.colFormat[c.key]) || {};
+      // Shares (% of total, % of group) take only a decimals override; other table calculations follow their field.
+      const sh = c.virtual && (c.vkind === 'pct' || c.vkind === 'pgrp') && this.cfg.colFormat[c.key];
+      const own = (!c.virtual ? this.cfg.colFormat[c.key] : sh && sh.dec != null && sh.dec !== '' ? { dec: sh.dec } : null) || {};
       const o = rf ? Object.assign({}, rf, ...Object.keys(own).filter(k => own[k] !== '' && own[k] != null).map(k => ({ [k]: own[k] }))) : own;
       const neg = o.neg || this.cfg.style.neg;
       const dec = o.dec === undefined || o.dec === '' ? null : Number(o.dec);
@@ -570,7 +577,7 @@
 
     // A share of the total only means something for a column whose total is a sum.
     addsUp(c) {
-      return R.resolveTotal(this.withShown(c), this.store.columns.filter(x => !x.virtual).map(x => this.withShown(x)), this.cfg.rules && this.cfg.rules.doc, this.cfg.totalOverrides[c.key]).type === 'sum';
+      return R.resolveTotal(this.withShown(c), this.store.columns.filter(x => !x.virtual).map(x => this.withShown(x)), this.cfg.rules && this.cfg.rules.doc, this.cfg.totalOverrides[c.key], this.cfg.totalsDefaults).type === 'sum';
     }
 
     // The weight column chosen for a number column's total, when the author allows weighted averages.
@@ -746,9 +753,10 @@
     // chosen parameter's current value. Table calculation columns follow the column they're based on.
     autoHidden(col) {
       if (col.virtual && this.stackMap().ins.has(col.key)) return true;
+      // A table calculation stays when its field moves under another column as a line; only a hidden field hides it.
       if (col.virtual) {
         const src = this.colDef(col.srcKey), oth = col.otherKey && this.colDef(col.otherKey);
-        return (!!src && this.autoHidden(src)) || (!!oth && this.autoHidden(oth));
+        return (!!src && this.ownHidden(src)) || (!!oth && this.ownHidden(oth));
       }
       return this.stackMap().ins.has(col.key) || this.ownHidden(col);
     }
@@ -827,6 +835,10 @@
         list.forEach(x => { x.label = this.labelFor(x); });
         return list.length ? list : null;
       });
+      // A field shown as a line still sorts and ranks the table: moving it under a column changes how it looks, not what it does.
+      const live = new Set(cols.map(c => c.key));
+      stk.forEach(l => { if (l) l.forEach(x => live.add(x.key)); });
+      this.liveKeys = live;
       // Table filters belong to what a column shows: hiding the column, or switching its field with a parameter, drops them.
       const shownNow = {};
       for (const c of cols) if (!c.virtual) { const p = this.paramFor(c); shownNow[c.key] = p ? p.value : ''; }
@@ -1006,7 +1018,8 @@
 
     // Each sort breaks ties left by the one before it; empty values always go last.
     sortRows(idx, sorts, cols) {
-      const keys = sorts.filter(s => cols.some(x => x.key === s.key)).map(s => {
+      const live = this.liveKeys || new Set(cols.map(x => x.key));
+      const keys = sorts.filter(s => live.has(s.key)).map(s => {
         const c = this.colDef(s.key);
         return c && c.vkind !== 'run' && Object.assign(this.sortKeyArray(c), { dir: s.dir === 'desc' ? -1 : 1 });
       }).filter(Boolean);
@@ -1047,7 +1060,7 @@
       }
       const wk = this.weightFor(c);
       if (wk) return { type: 'wavg', weightKey: wk, source: 'weight', text: 'Average weighted by ' + this.labelFor(this.colDef(wk)) };
-      const t = R.resolveTotal(this.withShown(c), this.store.columns.filter(x => !x.virtual).map(x => this.withShown(x)), this.cfg.rules && this.cfg.rules.doc, this.cfg.totalOverrides[c.key]);
+      const t = R.resolveTotal(this.withShown(c), this.store.columns.filter(x => !x.virtual).map(x => this.withShown(x)), this.cfg.rules && this.cfg.rules.doc, this.cfg.totalOverrides[c.key], this.cfg.totalsDefaults);
       // A part hidden by its parameter is never named by that parameter's "(none)" value.
       t.text = R.describeTotal(t, this.store.columns.map(x => ({ key: x.key, name: !x.virtual && this.autoHidden(x) && !this.stackMap().ins.has(x.key) ? 'a hidden column' : this.labelFor(x) })));
       return t;
@@ -1116,7 +1129,7 @@
         return flat;
       }
       const sorts = this.sortList();
-      const firstNum = sorts.map(s => cols.find(c => c.key === s.key)).find(c => c && c.isNum);
+      const firstNum = sorts.map(s => (this.liveKeys && this.liveKeys.has(s.key)) ? this.colDef(s.key) : null).find(c => c && c.isNum);
       const numDir = firstNum && sorts.find(s => s.key === firstNum.key).dir === 'desc' ? -1 : 1;
       // Date columns order their groups by date, not by the text of the date.
       const byLabel = (a, b) => a.sv != null && b.sv != null ? a.sv - b.sv : collator.compare(a.label, b.label);
@@ -1185,7 +1198,7 @@
       const t = this.layout.topN;
       if (!t || !t.key || !(t.n > 0)) return null;
       const c = this.colDef(t.key);
-      return c && c.isNum && this.view && (this.viewCols || []).some(x => x.key === t.key) ? t : null;
+      return c && c.isNum && this.view && this.liveKeys && this.liveKeys.has(t.key) ? t : null;
     }
 
     // Splits rows (already in display order) into the top N by the chosen column and the rest. Zeros and blanks
@@ -1299,6 +1312,7 @@
       this.statusEl = q('.tp-status');
       this.searchEl = q('.tp-search');
 
+      this.el.addEventListener('click', e => { const b = e.target.closest('.tp-unset'); if (b) { e.stopPropagation(); this.openFormat({ tab: 'columns', col: b.dataset.k }); } });
       this.scroller.addEventListener('scroll', () => { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.renderBody(false); }); });
       window.addEventListener('resize', () => this.refresh());
       this.searchEl.addEventListener('input', () => { clearTimeout(this.searchT); this.searchT = setTimeout(() => { this.search = this.searchEl.value.trim(); this.range = null; this.refresh(); }, 150); });
@@ -1586,7 +1600,7 @@
       const { cols, totals } = this.view;
       this.grid.style.setProperty('--cols', this.template());
       this.grid.style.width = cols.reduce((s, c) => s + c.w, 0) + 'px';
-      const sorts = this.sortList().filter(s => cols.some(c => c.key === s.key));
+      const sorts = this.sortList().filter(s => (this.liveKeys || new Set(cols.map(c => c.key))).has(s.key));
       const canEdit = this.canEditLayout();
       let h = '';
       const pre = this.navPre();
@@ -1618,11 +1632,15 @@
         const desc = !c.virtual && this.cfg.descriptions[c.key];
         const sl = this.view.stk[i];
         const under = sl ? sl.map(x => x.label).join(', ') : '';
-        const head = `${esc(c.label)}${wtd ? '<span class="tp-wtd" aria-hidden="true">wtd</span>' : ''}<span aria-hidden="true">${arrow}</span>`;
+        // Rows sorted by one of this column's lines: a faint arrow here, and the tooltip says which line.
+        const ls = !sort && sl ? sorts.find(s => sl.some(x => x.key === s.key)) : null;
+        const lc = ls && sl.find(x => x.key === ls.key);
+        const lineSort = lc ? (lc.isNum ? (ls.dir === 'desc' ? 'largest to smallest' : 'smallest to largest') : (ls.dir === 'desc' ? 'Z to A' : 'A to Z')) : '';
+        const head = `${esc(c.label)}${wtd ? '<span class="tp-wtd" aria-hidden="true">wtd</span>' : ''}<span aria-hidden="true">${arrow}${lc ? `<span class="tp-lsort"> ${ls.dir === 'desc' ? '▼' : '▲'} ${esc(lc.label)}</span>` : ''}</span>`;
         // A stacked column's header shows its own name only, unless the author asks for every line's name.
         const fit = this.lineFit || 1;
         const all = sl && fit > 1 && (this.cfg.columnTypes[c.key] || {}).header === 'all';
-        h += `<div ${this.cellAttrs(c, 'tp-h' + (all ? ' stk' : ''), '', 'columnheader')} data-i="${i}" aria-label="${esc(c.label + (under ? ', with ' + under : '') + (wtd ? ', weighted average total' : '') + (sort && sorts.length > 1 ? ', sort ' + (si + 1) + ' of ' + sorts.length : ''))}"${ariaSort}${desc ? ` aria-description="${esc(desc)}"` : ''} title="${esc(c.label + (p && this.authoring ? ' (from parameter ' + p.name + ')' : '') + (under ? '\nUnder it: ' + under : '') + (desc ? '\n' + desc : '') + (how ? '\n' + how : '') + sortTip)}">` +
+        h += `<div ${this.cellAttrs(c, 'tp-h' + (all ? ' stk' : ''), '', 'columnheader')} data-i="${i}" aria-label="${esc(c.label + (under ? ', with ' + under : '') + (wtd ? ', weighted average total' : '') + (sort && sorts.length > 1 ? ', sort ' + (si + 1) + ' of ' + sorts.length : '') + (lc ? ', rows sorted by ' + lc.label + ', ' + lineSort : ''))}"${ariaSort}${desc ? ` aria-description="${esc(desc)}"` : ''} title="${esc(c.label + (p && this.authoring ? ' (from parameter ' + p.name + ')' : '') + (under ? '\nUnder it: ' + under : '') + (desc ? '\n' + desc : '') + (how ? '\n' + how : '') + (lc ? '\nRows sorted by ' + lc.label + ', ' + lineSort : '') + sortTip)}">` +
           `<span class="tp-hl">${all ? `<span class="tp-ln">${head}</span>` + sl.slice(0, fit - 1).map(x => `<span class="tp-ln s" aria-hidden="true">${esc(x.label)}</span>`).join('') : head}</span>` +
           `<button class="tp-hm" type="button" tabindex="-1" data-i="${i}" aria-label="Column menu for ${esc(c.label)}">▾</button>` +
           (canEdit ? `<span class="tp-rz" data-i="${i}"></span>` : '') + '</div>';
@@ -1676,6 +1694,11 @@
           h += `<div ${this.cellAttrs(c, ((this.lineFit || 1) > 1 ? 'stk' : '') + (f ? ' cf' : '') + this.negCls(c, v), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.stackHtml(first, this.stackTotals(sl, tot), true)}</div>`;
         } else if (this.hasTotal(c)) {
           const v = tot[c.key];
+          // A total nobody has chosen yet: authors get a button to set it, viewers a blank cell.
+          if (!loading && v == null && c.total && c.total.unset && this.authoring && cls === 'tp-trow') {
+            h += `<div ${this.cellAttrs(c, 'unset', tint)}><button type="button" class="tp-unset" data-k="${esc(c.key)}" title="${esc('Set how ' + this.labelFor(c) + ' totals in Format → Columns & totals')}">Not set</button></div>`;
+            return;
+          }
           const text = loading ? '…' : v == null ? '' : (!tot.__label && c === cols[0] ? label + ' · ' : '') + this.totText(c, v);
           const title = this.totTitle(c);
           const f = loading ? null : this.cellFormat(c, v, true);
@@ -1744,11 +1767,16 @@
       // match too). Group and Other rows, and the first row on screen, start a new run.
       const repMemo = new Map();
       const repHidden = r => {
-        if (!anyRep || r <= 0 || r >= total || r === firstVis || (this.runStart && this.runStart.has(disp[r]))) return null;
+        if (!anyRep || r <= 0 || r >= total || r === firstVis) return null;
         if (repMemo.has(r)) return repMemo.get(r);
         const d = disp[r], p = disp[r - 1];
         let out = null;
-        if (typeof d !== 'object' && typeof p !== 'object') {
+        if (typeof d !== 'object' && typeof p === 'object') {
+          // The first row under subtotal rows on screen: a ticked column that one of them is grouped by is named there already.
+          const heads = new Set();
+          for (let k = r - 1; k >= firstVis && typeof disp[k] === 'object' && !disp[k].isOther; k--) heads.add(disp[k].colKey);
+          if (heads.size) out = cols.map((c, j) => repCols[j] && heads.has(c.key));
+        } else if (typeof d !== 'object' && typeof p !== 'object' && !(this.runStart && this.runStart.has(d))) {
           let chain = true;
           out = cols.map((c, j) => {
             if (c.isNum) return false;
@@ -3082,6 +3110,12 @@
         inSort && sorts.length > 1 ? ['sort-remove', 'Remove from sort'] : null,
         sorts.length ? ['sort-clear', sorts.length > 1 ? 'Clear all sorting' : 'Clear sort'] : null
       ];
+      // The lines under a column can be sorted by too, since they have no header of their own.
+      for (const x of this.view.stk[i] || []) {
+        if (x.vkind === 'run') continue;
+        const w = x.isNum ? ['smallest to largest', 'largest to smallest'] : ['A to Z', 'Z to A'];
+        items.push(['lsort-' + (x.isNum ? 'desc' : 'asc') + ':' + x.key, 'Sort by ' + x.label + ', ' + w[x.isNum ? 1 : 0]], ['lsort-' + (x.isNum ? 'asc' : 'desc') + ':' + x.key, 'Sort by ' + x.label + ', ' + w[x.isNum ? 0 : 1]]);
+      }
       const gk = this.groupKeys().filter(k => this.view.cols.some(x => x.key === k));
       const gl = gk.indexOf(c.key);
       if (edit) {
@@ -3306,6 +3340,8 @@
     menuAction(a, i, c) {
       const cols = this.view.cols;
       const lay = this.layout;
+      const ls = /^lsort-(asc|desc):(.+)$/.exec(a);
+      if (ls) return this.setSort([{ key: ls[2], dir: ls[1] }]);
       switch (a) {
         case 'sort-asc': return this.setSort([{ key: c.key, dir: 'asc' }]);
         case 'sort-desc': return this.setSort([{ key: c.key, dir: 'desc' }]);
@@ -3466,10 +3502,12 @@
 
     // ---------- format dialog ----------
 
-    async openFormat() {
+    // focus: { tab, col } opens Format on that tab with that column's row in view.
+    async openFormat(focus) {
       if (!this.store) return;
       await this.loadParams();
       const payload = JSON.stringify({
+        focus: focus || null,
         config: this.cfg,
         sheet: this.ws.name,
         params: this.params.map(p => p.name),
@@ -3595,7 +3633,7 @@
       const top = this.topNActive();
       if (top) filt.push((top.dir === 'bottom' ? 'Bottom ' : 'Top ') + top.n + ' by ' + this.labelFor(this.colDef(top.key)) + (this.groups ? ' in each group' : ''));
       (filt.length ? filt : ['None']).forEach((t, i) => out.push([i ? '' : 'Table filters', t]));
-      const sorts = this.sortList().map(s => { const c = this.view.cols.find(x => x.key === s.key); return c ? this.labelFor(c) + (c.isNum ? (s.dir === 'desc' ? ', largest first' : ', smallest first') : this.isDateCol(c) ? (s.dir === 'desc' ? ', newest first' : ', oldest first') : (s.dir === 'desc' ? ', Z to A' : ', A to Z')) : null; }).filter(Boolean);
+      const sorts = this.sortList().map(s => { const c = this.liveKeys && this.liveKeys.has(s.key) ? this.colDef(s.key) : null; return c ? this.labelFor(c) + (c.isNum ? (s.dir === 'desc' ? ', largest first' : ', smallest first') : this.isDateCol(c) ? (s.dir === 'desc' ? ', newest first' : ', oldest first') : (s.dir === 'desc' ? ', Z to A' : ', A to Z')) : null; }).filter(Boolean);
       out.push(['Sorted by', sorts.length ? sorts.join('; ') : 'Original order']);
       const groups = this.groupKeys().map(k => this.view.cols.find(x => x.key === k)).filter(Boolean).map(c => this.labelFor(c));
       if (groups.length) out.push(['Subtotals by', groups.join(', then ')]);
