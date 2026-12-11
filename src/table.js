@@ -557,7 +557,7 @@
       const room = fit - lines.length;
       return (room > 1 && !isNum ? `<span class="tp-ln w" style="-webkit-line-clamp:${room}">${first}</span>` : `<span class="tp-ln">${first}</span>`) + lines.map((l, k) => {
         const sr = `<span class="tp-sr">, ${esc(l.label)}: </span>`;
-        return k + 1 < fit ? `<span class="tp-ln s${l.cls || ''}">${sr}${l.h}</span>` : `<span class="tp-sr">, ${esc(l.label)}: ${l.h}</span>`;
+        return k + 1 < fit ? `<span class="tp-ln s${l.cls || ''}">${sr}${l.h}</span>` : `<span class="tp-sr">, ${esc(l.label)}: ${l.sr || l.h}</span>`;
       }).join('');
     }
 
@@ -568,11 +568,16 @@
     }
 
     // Extra lines for a total or subtotal row, from each field's own total.
-    stackTotals(list, tot) {
+    // notSet: in the totals row, authors get the "Not set" button for a line whose total nobody has chosen.
+    stackTotals(list, tot, notSet) {
       return list.map(x => {
         const v = this.hasTotal(x) ? tot[x.key] : null;
-        return { label: x.label || this.labelFor(x), h: v == null ? '' : esc(this.totText(x, v)), cls: this.negCls(x, v) };
+        return { label: x.label || this.labelFor(x), h: v != null ? esc(this.totText(x, v)) : notSet && x.total && x.total.unset ? this.unsetBtn(x) : '', sr: v == null && notSet && x.total && x.total.unset ? 'Not set' : null, cls: this.negCls(x, v) };
       });
+    }
+
+    unsetBtn(c) {
+      return `<button type="button" class="tp-unset" data-k="${esc(c.key)}" title="${esc('Set how ' + this.labelFor(c) + ' totals in Format → Columns & totals')}">Not set</button>`;
     }
 
     // A share of the total only means something for a column whose total is a sum.
@@ -1682,21 +1687,22 @@
       const k = this.cfg.totals.location === 'top' ? this.navPre().indexOf('tt') : this.navPre().length + Math.max(1, this.view.disp.length);
       let h = `<div class="${cls}" role="row" aria-rowindex="${k + 1}">`;
       const tint = loading ? '' : this.rowTint(cols.map(c => this.hasTotal(c) ? this.cellFormat(c, tot[c.key], true) : null));
+      const notSet = this.authoring && cls === 'tp-trow';
       cols.forEach((c, j) => {
         const sl = !loading && this.view.stk[j];
         if (c.key === tot.__label || (!tot.__label && c === cols[0] && !this.hasTotal(c))) {
-          h += sl ? `<div ${this.cellAttrs(c, (this.lineFit || 1) > 1 ? 'stk' : '', tint)}>${this.stackHtml(esc(label), this.stackTotals(sl, tot))}</div>` : `<div ${this.cellAttrs(c, '', tint)}>${esc(label)}</div>`;
+          h += sl ? `<div ${this.cellAttrs(c, (this.lineFit || 1) > 1 ? 'stk' : '', tint)}>${this.stackHtml(esc(label), this.stackTotals(sl, tot, notSet))}</div>` : `<div ${this.cellAttrs(c, '', tint)}>${esc(label)}</div>`;
         } else if (sl) {
           const v = this.hasTotal(c) ? tot[c.key] : null;
           const f = v == null ? null : this.cellFormat(c, v, true);
-          const first = v == null ? (!tot.__label && c === cols[0] ? esc(label) : '') : this.cfInner(f, (!tot.__label && c === cols[0] ? esc(label) + ' · ' : '') + esc(this.totText(c, v)));
+          const first = v == null ? (!tot.__label && c === cols[0] ? esc(label) : notSet && c.total && c.total.unset ? this.unsetBtn(c) : '') : this.cfInner(f, (!tot.__label && c === cols[0] ? esc(label) + ' · ' : '') + esc(this.totText(c, v)));
           const title = [c].concat(sl).filter(x => this.hasTotal(x)).map(x => this.totTitle(x) && x.label + ': ' + this.totTitle(x)).filter(Boolean).join('\n');
-          h += `<div ${this.cellAttrs(c, ((this.lineFit || 1) > 1 ? 'stk' : '') + (f ? ' cf' : '') + this.negCls(c, v), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.stackHtml(first, this.stackTotals(sl, tot), true)}</div>`;
+          h += `<div ${this.cellAttrs(c, ((this.lineFit || 1) > 1 ? 'stk' : '') + (f ? ' cf' : '') + this.negCls(c, v), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.stackHtml(first, this.stackTotals(sl, tot, notSet), true)}</div>`;
         } else if (this.hasTotal(c)) {
           const v = tot[c.key];
           // A total nobody has chosen yet: authors get a button to set it, viewers a blank cell.
           if (!loading && v == null && c.total && c.total.unset && this.authoring && cls === 'tp-trow') {
-            h += `<div ${this.cellAttrs(c, 'unset', tint)}><button type="button" class="tp-unset" data-k="${esc(c.key)}" title="${esc('Set how ' + this.labelFor(c) + ' totals in Format → Columns & totals')}">Not set</button></div>`;
+            h += `<div ${this.cellAttrs(c, 'unset', tint)}>${this.unsetBtn(c)}</div>`;
             return;
           }
           const text = loading ? '…' : v == null ? '' : (!tot.__label && c === cols[0] ? label + ' · ' : '') + this.totText(c, v);
