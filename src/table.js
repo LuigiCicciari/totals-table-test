@@ -1695,14 +1695,15 @@
         } else if (sl) {
           const v = this.hasTotal(c) ? tot[c.key] : null;
           const f = v == null ? null : this.cellFormat(c, v, true);
-          const first = v == null ? (!tot.__label && c === cols[0] ? esc(label) : notSet && c.total && c.total.unset ? this.unsetBtn(c) : '') : this.cfInner(f, (!tot.__label && c === cols[0] ? esc(label) + ' · ' : '') + esc(this.totText(c, v)));
+          const lead = !tot.__label && c === cols[0];
+          const first = v == null ? (notSet && c.total && c.total.unset ? (lead ? esc(label) + ' · ' : '') + this.unsetBtn(c) : lead ? esc(label) : '') : this.cfInner(f, (!tot.__label && c === cols[0] ? esc(label) + ' · ' : '') + esc(this.totText(c, v)));
           const title = [c].concat(sl).filter(x => this.hasTotal(x)).map(x => this.totTitle(x) && x.label + ': ' + this.totTitle(x)).filter(Boolean).join('\n');
           h += `<div ${this.cellAttrs(c, ((this.lineFit || 1) > 1 ? 'stk' : '') + (f ? ' cf' : '') + this.negCls(c, v), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.stackHtml(first, this.stackTotals(sl, tot, notSet), true)}</div>`;
         } else if (this.hasTotal(c)) {
           const v = tot[c.key];
           // A total nobody has chosen yet: authors get a button to set it, viewers a blank cell.
           if (!loading && v == null && c.total && c.total.unset && this.authoring && cls === 'tp-trow') {
-            h += `<div ${this.cellAttrs(c, 'unset', tint)}>${this.unsetBtn(c)}</div>`;
+            h += `<div ${this.cellAttrs(c, 'unset', tint)}>${!tot.__label && c === cols[0] ? esc(label) + ' · ' : ''}${this.unsetBtn(c)}</div>`;
             return;
           }
           const text = loading ? '…' : v == null ? '' : (!tot.__label && c === cols[0] ? label + ' · ' : '') + this.totText(c, v);
