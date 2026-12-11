@@ -540,11 +540,11 @@
 
     // A stacked cell's inner HTML: line 1, then each extra line in smaller text. Lines that don't fit the row
     // height are still read by screen readers, as are the extra lines' names.
-    stackHtml(first, lines) {
+    stackHtml(first, lines, isNum) {
       const fit = this.lineFit || 1;
-      // Line 1 may wrap onto the space the other lines leave, like a long station name.
+      // Text in line 1 may wrap onto the space the other lines leave, like a long station name. Numbers never wrap.
       const room = fit - lines.length;
-      return (room > 1 ? `<span class="tp-ln w" style="-webkit-line-clamp:${room}">${first}</span>` : `<span class="tp-ln">${first}</span>`) + lines.map((l, k) => {
+      return (room > 1 && !isNum ? `<span class="tp-ln w" style="-webkit-line-clamp:${room}">${first}</span>` : `<span class="tp-ln">${first}</span>`) + lines.map((l, k) => {
         const sr = `<span class="tp-sr">, ${esc(l.label)}: </span>`;
         return k + 1 < fit ? `<span class="tp-ln s${l.cls || ''}">${sr}${l.h}</span>` : `<span class="tp-sr">, ${esc(l.label)}: ${l.h}</span>`;
       }).join('');
@@ -1657,7 +1657,7 @@
           const f = v == null ? null : this.cellFormat(c, v, true);
           const first = v == null ? '' : this.cfInner(f, esc(this.totText(c, v)));
           const title = [c].concat(sl).filter(x => this.hasTotal(x)).map(x => this.totTitle(x) && x.label + ': ' + this.totTitle(x)).filter(Boolean).join('\n');
-          h += `<div ${this.cellAttrs(c, ((this.lineFit || 1) > 1 ? 'stk' : '') + (f ? ' cf' : '') + this.negCls(c, v), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.stackHtml(first, this.stackTotals(sl, tot))}</div>`;
+          h += `<div ${this.cellAttrs(c, ((this.lineFit || 1) > 1 ? 'stk' : '') + (f ? ' cf' : '') + this.negCls(c, v), tint + ((f && f.style) || ''))} title="${esc(title)}">${this.stackHtml(first, this.stackTotals(sl, tot), true)}</div>`;
         } else if (this.hasTotal(c)) {
           const v = tot[c.key];
           const text = loading ? '…' : v == null ? '' : (!tot.__label && c === cols[0] ? label + ' · ' : '') + this.totText(c, v);
@@ -1759,7 +1759,7 @@
               const gv = this.hasTotal(c) ? d.totals[c.key] : null;
               const f = gv == null ? null : this.cellFormat(c, gv, true);
               const first = gv == null ? '' : this.cfInner(f, esc(this.totText(c, gv)));
-              h += `<div ${this.cellAttrs(c, stkCls + (f ? ' cf' : '') + this.negCls(c, gv), f && f.style)} data-c="${j}">${this.stackHtml(first, this.stackTotals(stk[j], d.totals))}</div>`;
+              h += `<div ${this.cellAttrs(c, stkCls + (f ? ' cf' : '') + this.negCls(c, gv), f && f.style)} data-c="${j}">${this.stackHtml(first, this.stackTotals(stk[j], d.totals), true)}</div>`;
             }
             else if (this.hasTotal(c)) {
               const gv = d.totals[c.key];
@@ -1793,7 +1793,7 @@
           if (stk[j]) inner = this.stackHtml(v == null && !rep ? `<span class="tp-nulv">${inner}</span>` : inner, stk[j].map(x => {
             const xv = st.fmt[x.key][d];
             return { label: x.label, h: xv == null ? esc(this.nullFor(x)) : esc(xv), cls: (xv == null ? ' nul' : '') + (x.isNum ? this.negCls(x, st.raw[x.key][d]) : '') };
-          }));
+          }), cols[j].isNum);
           h += `<div ${this.cellAttrs(cols[j], (stk[j] ? stkCls : '') + (v == null && !stk[j] ? 'nul' : '') + (inRange ? ' rg' : '') + (f && !rep ? ' cf' : '') + (rep ? ' rep' : '') + (nextHid && nextHid[j] ? ' rpn' : '') + (reds[j] ? this.negCls(cols[j], st.raw[cols[j].key][d]) : ''), f && !rep ? f.style : '')} data-c="${j}">${inner}</div>`;
         }
         h += '</div>';
