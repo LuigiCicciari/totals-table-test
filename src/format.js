@@ -162,7 +162,8 @@
     const t = cfg.columnTypes[c.key] || { lines: [] };
     const lines = t.lines;
     // Suggestions first: the column's own shares, then the parts of its ratio total.
-    const sug = c.isNum ? [['__pct:' + c.key, '% of total'], ['__pgrp:' + c.key, '% of group']] : [];
+    // Shares only mean something for a column whose total is a sum, not a ratio or an average.
+    const sug = addsUp(c) ? [['__pct:' + c.key, '% of total'], ['__pgrp:' + c.key, '% of group']] : [];
     for (const k of ratioParts(c) || []) { const x = cols.find(y => y.key === k); if (x && x.key !== c.key && !cfg.columnTypes[x.key]) sug.push([x.key, pickName(x) + ' (ratio part)']); }
     const opt = (v, label, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
     const word = n => n === 2 ? 'Second' : 'Third';
@@ -186,6 +187,10 @@
   }
 
   // The two parts of a column's ratio total (its own setting or the totals rules), or null.
+  function addsUp(c) {
+    return c.isNum && R.resolveTotal(c, cols, rulesDoc(), cfg.totalOverrides[c.key]).type === 'sum';
+  }
+
   function ratioParts(c) {
     if (!c.isNum) return null;
     const t = R.resolveTotal(c, cols, rulesDoc(), cfg.totalOverrides[c.key]);
@@ -194,7 +199,7 @@
 
   function setLines(c, fields, header) {
     const lines = fields.filter(Boolean).filter((x, n, a) => a.indexOf(x) === n).slice(0, 2).map(field => ({ kind: 'value', field }));
-    cfg.columnTypes = Object.assign({}, cfg.columnTypes);
+    cfg.columnTypes = Object.assign(Object.create(null), cfg.columnTypes);
     if (lines.length) cfg.columnTypes[c.key] = Object.assign({ lines }, header === 'all' ? { header } : {}); else delete cfg.columnTypes[c.key];
     return lines.length;
   }
@@ -237,8 +242,12 @@
       const other = parts[0] === shared ? parts[1] : parts[0];
       if (other === c.key || other === shared || !cols.some(x => x.key === other)) continue;
       if (cfg.columnTypes[other]) { skipped.push(pickName(c) + ' (' + pickName(cols.find(x => x.key === other)) + ' has its own lines)'); continue; }
+      // Lines already chosen stay; the part goes in the next free line, or the column is skipped when both are taken.
       const t = cfg.columnTypes[c.key] || { lines: [] };
-      setLines(c, [other, t.lines[1] && t.lines[1].field !== other ? t.lines[1].field : ''], t.header);
+      const have = t.lines.map(l => l.field);
+      if (have.includes(other)) continue;
+      if (have.length >= 2) { skipped.push(pickName(c) + ' (already has two lines)'); continue; }
+      setLines(c, have.concat(other), t.header);
       n++;
     }
     partsClose();
@@ -290,7 +299,8 @@
       const t = cfg.columnTypes[c.key] || { lines: [] };
       const f = t.lines.map(l => l.field);
       f[k === 'line2' ? 0 : 1] = el.value;
-      const n = setLines(c, f[0] ? f : [], t.header);
+      // Clearing the second line moves the third one up rather than dropping both.
+      const n = setLines(c, f, t.header);
       $('colNote').textContent = n ? ensureHeight(n + 1) : '';
       renderColumns();
       return;
