@@ -4,7 +4,7 @@
 
   const R = window.TPRules;
   const $ = id => document.getElementById(id);
-  let cfg, cols, params, sheet, legacyAtOpen = false, splitShown = false, srcValues = {}, tpsPalettes = [];
+  let cfg, cols, params, sheet, legacyAtOpen = false, splitShown = false, srcValues = {}, splitInfo = null, tpsPalettes = [];
   const MIX_PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
   const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -139,7 +139,37 @@
     $('splitSortBy').value = vals.includes(sp.sortBy) ? sp.sortBy : '';
     const on = !!$('splitField').value;
     ['splitChart', 'splitMeasure', 'splitSortBy'].forEach(id => { $(id).disabled = !on; });
-    $('splitNote').textContent = on ? (vals.length > 12 ? 'This field has ' + vals.length + ' values; a pie reads best with a handful.' : '') : '';
+    $('splitNote').textContent = on ? splitNotes($('splitField').value, vals).join(' ') : '';
+  }
+
+  // What the split does to the rows, whether the chart has a number to split, and whether its colors repeat.
+  function splitNotes(field, vals) {
+    const out = [];
+    const name = (cols.find(c => c.key === field) || {}).name || field;
+    const n = splitInfo && splitInfo.counts && splitInfo.counts[field];
+    if (n != null) out.push('Splitting by ' + name + ' combines ' + splitInfo.source.toLocaleString() + ' source rows into ' + n.toLocaleString() + ' table rows, before any table filters.');
+    else if (!vals.length) out.push(name + ' has too many values to split by.');
+    const sums = splitInfo ? splitInfo.sumKeys || [] : null;
+    if (sums && !sums.length) out.push('No number on the sheet totals as a Sum, so there is nothing to split. Add one, such as SUM(Sales).');
+    else if (sums && cfg.split.measure && !sums.includes(cfg.split.measure)) {
+      const nm = k => (cols.find(c => c.key === k) || {}).name || k;
+      out.push(nm(cfg.split.measure) + " doesn't total as a Sum, so the chart splits " + nm(sums[0]) + ' instead.');
+    }
+    const distinct = new Set(colorsFor(vals)).size;
+    if (vals.length > distinct) out.push('This split has ' + vals.length + ' values but only ' + distinct + ' distinct colors, so colors repeat in both chart styles. Consider fewer values, or add colors under Style → Chart colors.');
+    else if (vals.length > MIX_PALETTE.length && cfg.split.chart === 'pie') out.push('With ' + vals.length + ' values, a 100% bar is easier to read than a pie.');
+    return out;
+  }
+
+  // The color each value gets, in the table's order: pinned values keep theirs, the rest take the palette in turn.
+  function colorsFor(vals) {
+    const cc = cfg.chartColors;
+    const list = cc.colors.length ? cc.colors : MIX_PALETTE;
+    const pinned = Object.values(cc.pins);
+    const pal = list.filter(c => !pinned.includes(c));
+    const use = pal.length ? pal : list;
+    let n = 0;
+    return vals.map(v => cc.pins[v] || use[n++ % use.length]);
   }
 
   function readSplit() {
@@ -168,14 +198,12 @@
     const vals = srcValues[cfg.split.field] || [];
     $('ccPinTable').hidden = !vals.length;
     if (!vals.length) { $('ccNote').textContent = cfg.split.field ? '' : 'Pick a field under Columns & totals → Split rows by to pin colors to its values.'; return; }
-    // The same order the table uses: pinned values keep their color, the rest take the palette in turn.
-    const pinned = Object.values(cc.pins);
-    const pal = list.filter(c => !pinned.includes(c));
-    const use = pal.length ? pal : list;
-    let n = 0;
-    $('ccPins').innerHTML = vals.map(v => {
+    const assigned = colorsFor(vals);
+    const distinct = new Set(assigned).size;
+    $('ccNote').textContent = vals.length > distinct ? vals.length + ' values but only ' + distinct + ' distinct colors, so colors repeat in both chart styles.' : '';
+    $('ccPins').innerHTML = vals.map((v, i) => {
       const pin = cc.pins[v];
-      const col = pin || use[n++ % use.length];
+      const col = assigned[i];
       return `<tr><td>${esc(v)}</td><td><input type="color" value="${col}" data-v="${esc(v)}" aria-label="Color for ${esc(v)}"></td><td><input type="checkbox" data-pin="${esc(v)}"${pin ? ' checked' : ''} aria-label="Pin the color for ${esc(v)}"></td></tr>`;
     }).join('');
   }
@@ -203,13 +231,13 @@
         $('ccPick').focus();
       });
     });
-    $('ccPick').addEventListener('change', e => { const p = tpsPalettes[+e.target.value]; if (p) { setPalette(p.colors, p.name); $('ccNote').textContent = 'Using ' + p.name + '.'; } });
-    $('ccDefault').addEventListener('click', () => { setPalette([], ''); $('ccNote').textContent = 'Using the default colors.'; });
+    $('ccPick').addEventListener('change', e => { const p = tpsPalettes[+e.target.value]; if (p) { setPalette(p.colors, p.name); $('ccNote').textContent = ('Using ' + p.name + '. ' + $('ccNote').textContent).trim(); } });
+    $('ccDefault').addEventListener('click', () => { setPalette([], ''); $('ccNote').textContent = ('Using the default colors. ' + $('ccNote').textContent).trim(); });
     $('ccPasteApply').addEventListener('click', () => {
       const list = ($('ccPaste').value.match(/#?[0-9a-f]{6}\b/gi) || []).map(c => ('#' + c.replace('#', '')).toLowerCase());
       if (!list.length) { $('ccNote').textContent = 'Colors need 6-digit codes like #4E79A7.'; return; }
       setPalette(list, 'Pasted colors');
-      $('ccNote').textContent = 'Using ' + list.length + (list.length === 1 ? ' color.' : ' colors.');
+      $('ccNote').textContent = ('Using ' + list.length + (list.length === 1 ? ' color. ' : ' colors. ') + $('ccNote').textContent).trim();
     });
     $('ccPins').addEventListener('change', e => {
       const t = e.target, pins = cfg.chartColors.pins;
@@ -886,6 +914,7 @@
     legacyAtOpen = cfg.totalsDefaults === 'legacy';
     cols = p.columns || [];
     srcValues = p.values && typeof p.values === 'object' ? p.values : {};
+    splitInfo = p.splitInfo && typeof p.splitInfo === 'object' ? p.splitInfo : null;
     // A to Z, ignoring case, with numbers in order ("Column 2" before "Column 10").
     params = (p.params || []).slice().sort(new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare);
     sheet = p.sheet || '';

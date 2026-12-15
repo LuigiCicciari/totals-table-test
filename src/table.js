@@ -14,6 +14,8 @@
   // Split rows: the chart column's key, the label for rows with no split value, and the default chart colors.
   const MIX_KEY = '__mix';
   const MIX_BLANK = '(blank)';
+  const MIX_LIST = 12;
+  const MIX_NONE = 'No number on the sheet totals as a Sum, so there is nothing to split. Add one, such as SUM(Sales).';
   const MIX_PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
   const ROW_PX = { compact: 22, normal: 26, roomy: 32, tall: 64 };
   // Row height in pixels; Custom ignores text size, the named heights grow 2px for large text.
@@ -550,27 +552,8 @@
       if (was && was.src === src && was.n === src.n && was.sig === sig) return was.store;
       const keyCols = real.filter(c => !c.isNum && c !== fc);
       const numCols = real.filter(c => c.isNum);
-      // Rolled-up rows never guess: a column without a rule it can roll up by stays blank, whatever the table's own policy.
-      const prev = this.store;
-      this.store = src;
-      let specs;
-      try {
-        const all = real.map(x => this.withShown(x));
-        // Only sums, minimums, maximums, ratios and weighted averages give the right answer from rows that are already
-        // totals; an average, count, distinct count or median of them would be wrong, so those stay blank.
-        const ROLLS = ['sum', 'min', 'max', 'ratio', 'wavg'];
-        specs = numCols.map(c => { const wk = this.weightFor(c); const t = wk ? { type: 'wavg', weightKey: wk } : R.resolveTotal(this.withShown(c), all, this.cfg.rules && this.cfg.rules.doc, this.cfg.totalOverrides[c.key], 'safe'); return t && ROLLS.includes(t.type) ? t : { type: 'none' }; });
-      } finally { this.store = prev; }
-      // Group the split rows; a row's own key is its other text values.
-      const groups = new Map(), list = [];
-      const kf = keyCols.map(c => src.fmt[c.key]);
-      for (let i = 0; i < src.n; i++) {
-        let k = '';
-        for (const f of kf) { const v = f[i]; k += (v == null ? NUL : v) + '\u0001'; }
-        let g = groups.get(k);
-        if (!g) { groups.set(k, g = []); list.push(g); }
-        g.push(i);
-      }
+      const specs = this.rollSpecs(src, numCols);
+      const list = this.splitGroups(src, keyCols);
       const sf = src.fmt[fc.key];
       const seen = new Set();
       for (let i = 0; i < src.n; i++) seen.add(sf[i] == null ? MIX_BLANK : sf[i]);
@@ -603,8 +586,8 @@
         const c = own.get(c0);
         const r = src.raw[c.key], f = (src.fmtBase && src.fmtBase[c.key]) || src.fmt[c.key], r2 = out.raw[c.key], f2 = out.fmt[c.key];
         for (const g of list) {
-          // A row with a single split row keeps that row's own value, exactly as Tableau sent it.
-          if (g.length === 1) { r2.push(r[g[0]]); f2.push(f[g[0]]); continue; }
+          // A row with a single split row keeps that row's own value, exactly as Tableau sent it, in a column that rolls up.
+          if (g.length === 1 && specs[j].type !== 'none') { r2.push(r[g[0]]); f2.push(f[g[0]]); continue; }
           const v = R.computeTotal(specs[j], c.key, g, raw, null);
           const ok = v != null && v === v && isFinite(v);
           r2.push(ok ? v : NaN);
@@ -635,6 +618,35 @@
       out.src = src;
       this.rolled = { src, n: src.n, sig, store: out };
       return out;
+    }
+
+    // How each number column rolls up split rows. Rolled-up rows never guess: only sums, minimums, maximums, ratios and
+    // weighted averages give the right answer from rows that are already totals. An average, count, distinct count or
+    // median of them would be wrong, so those stay blank, on every row.
+    rollSpecs(src, numCols) {
+      const prev = this.store;
+      this.store = src;
+      try {
+        const all = src.columns.filter(x => !x.virtual).map(x => this.withShown(x));
+        const ROLLS = ['sum', 'min', 'max', 'ratio', 'wavg'];
+        return numCols.map(c => { const wk = this.weightFor(c); const t = wk ? { type: 'wavg', weightKey: wk } : R.resolveTotal(this.withShown(c), all, this.cfg.rules && this.cfg.rules.doc, this.cfg.totalOverrides[c.key], 'safe'); return t && ROLLS.includes(t.type) ? t : { type: 'none' }; });
+      } finally { this.store = prev; }
+    }
+
+    // Split rows that share their other text values, in first-seen order. The key is a JSON list, so no text value can
+    // run into the next one, and a blank never matches the text "null".
+    splitGroups(src, keyCols) {
+      const groups = new Map(), list = [];
+      const kf = keyCols.map(c => src.fmt[c.key]);
+      const vals = new Array(kf.length);
+      for (let i = 0; i < src.n; i++) {
+        for (let j = 0; j < kf.length; j++) vals[j] = kf[j][i];
+        const k = JSON.stringify(vals);
+        let g = groups.get(k);
+        if (!g) { groups.set(k, g = []); list.push(g); }
+        g.push(i);
+      }
+      return list;
     }
 
     // A row's (or group's) amount per split value.
@@ -684,14 +696,19 @@
 
     mixLabel(a) {
       const m = this.mixItems(a);
-      return this.store.mix.name + ': ' + (m.items.length ? m.items.map(m.text).join(', ') : 'nothing to show') + (m.neg ? ' (negative values left out)' : '');
+      const items = m.items.slice().sort((x, y) => y.share - x.share);
+      const more = items.slice(MIX_LIST);
+      const rest = more.length ? ', and ' + more.length + ' more ' + Math.round(more.reduce((t, x) => t + x.share, 0) * 100) + '%' : '';
+      return this.store.mix.name + ': ' + (items.length ? items.slice(0, MIX_LIST).map(m.text).join(', ') + rest : 'nothing to show') + (m.neg ? ' (negative values left out)' : '');
     }
 
     // The colors, for the header: "Segment colors: Consumer blue, ..." isn't useful, so screen readers hear the values
     // and their overall shares.
     mixKeyText() {
       const mx = this.store.mix;
-      return mx ? 'chart of ' + ((this.colDef(mx.measure) || {}).name || '') + ' by ' + mx.name + '. ' + this.mixLabel(this.mixParts(this.view.idx || [])) : '';
+      if (!mx) return '';
+      if (!mx.measure) return 'chart by ' + mx.name + '. ' + MIX_NONE;
+      return 'chart of ' + (this.colDef(mx.measure) || {}).name + ' by ' + mx.name + '. ' + this.mixLabel(this.mixParts(this.view.idx || []));
     }
 
     // Hovering a chart cell (or focusing it with the keyboard) shows its breakdown; the chart column's header shows the
@@ -719,11 +736,18 @@
       const colors = this.mixColors();
       const mname = (this.colDef(mx.measure) || {}).name || '';
       let h = `<div class="tp-ctip-h">${esc(head ? mx.name + ' colors' : mx.name)}<span> · ${esc(mname)}</span></div>`;
-      if (!m.items.length) h += '<div class="tp-ctip-n">Nothing to show</div>';
+      if (!mx.measure) h += `<div class="tp-ctip-n">${esc(MIX_NONE)}</div>`;
+      else if (!m.items.length) h += '<div class="tp-ctip-n">Nothing to show</div>';
       else {
         if (!head) h += `<div class="tp-ctip-c">${this.mixSvg(a).replace(/width="\d+" height="\d+"/, 'width="56" height="56"')}</div>`;
-        h += '<table>' + (head ? mx.values.map((v, k) => ({ k, v, it: m.items.find(x => x.k === k) })) : m.items.map(it => ({ k: it.k, v: it.v, it })))
+        // Largest first; past a dozen values the rest are summed up in one line.
+        const rows = (head ? mx.values.map((v, k) => ({ k, v, it: m.items.find(x => x.k === k) })) : m.items.map(it => ({ k: it.k, v: it.v, it })))
+          .sort((x, y) => (y.it ? y.it.share : -1) - (x.it ? x.it.share : -1));
+        const more = rows.slice(MIX_LIST);
+        h += '<table>' + rows.slice(0, MIX_LIST)
           .map(o => `<tr><td><span class="tp-chip" style="background:${colors[o.k]}"></span>${esc(o.v)}</td><td class="n">${o.it ? Math.round(o.it.share * 100) + '%' : ''}</td><td class="n">${o.it ? esc(m.amt(o.it)) : ''}</td></tr>`).join('') + '</table>';
+        if (more.length) h += `<div class="tp-ctip-n">and ${more.length} more (${Math.round(more.reduce((t, o) => t + (o.it ? o.it.share : 0), 0) * 100)}%)</div>`;
+        if (new Set(colors).size < mx.values.length) h += '<div class="tp-ctip-n">' + mx.values.length + ' values share ' + new Set(colors).size + ' colors, so some colors repeat</div>';
         if (m.neg) h += '<div class="tp-ctip-n">Negative values left out</div>';
       }
       let tip = this.mixTip;
@@ -749,6 +773,19 @@
         if (seen.size <= 60) out[c.key] = Array.from(seen).sort(collator.compare);
       }
       return out;
+    }
+
+    // For Format: which number columns total as a Sum (the chart can split those), and how many table rows each text
+    // field's split would leave from the rows Tableau sends. Table filters, search and Top N are not counted.
+    splitInfoForFormat() {
+      const src = this.store.src || this.store;
+      const real = src.columns.filter(c => !c.virtual);
+      const nums = real.filter(c => c.isNum);
+      const specs = this.rollSpecs(src, nums);
+      const sumKeys = nums.filter((c, j) => specs[j].type === 'sum').map(c => c.key);
+      const values = this.mixValuesForFormat(), counts = {};
+      if (src.complete && src.n <= 200000) for (const k of Object.keys(values)) counts[k] = this.splitGroups(src, real.filter(c => !c.isNum && c.key !== k)).length;
+      return { sumKeys, source: src.n, counts };
     }
 
     // A chart can't go in a spreadsheet cell, so copies and downloads get one column per value, with its amount.
@@ -3860,6 +3897,7 @@
         params: this.params.map(p => p.name),
         // With split rows, Format lists the sheet's own columns (the split field included), not the chart column.
         values: this.mixValuesForFormat(),
+        splitInfo: this.splitInfoForFormat(),
         columns: (this.store.src || this.store).columns.filter(c => !c.virtual).map(c => { const p = this.paramFor(c); return { key: c.key, name: c.name, isNum: c.isNum, isDate: !!(c.isDate || this.store.dates[c.key]), dataType: c.dataType, isUrl: !!c.isUrl, shown: p ? p.value : undefined }; })
       });
       const url = new URL('format.html' + window.location.search, window.location.href).href;
