@@ -147,17 +147,19 @@
     const out = [];
     const name = (cols.find(c => c.key === field) || {}).name || field;
     const n = splitInfo && splitInfo.counts && splitInfo.counts[field];
+    const nv = vals.length || (splitInfo && splitInfo.nValues && splitInfo.nValues[field]) || 0;
     if (n != null) out.push('Splitting by ' + name + ' combines ' + splitInfo.source.toLocaleString() + ' source rows into ' + n.toLocaleString() + ' table rows, before any table filters.');
-    else if (!vals.length) out.push(name + ' has too many values to split by.');
+    if (!vals.length && nv) out.push('This field has more than 60 values. The charts still work, but Sort by share of and color pins aren\'t available, so rows sort by the largest value and colors come from the palette.');
     const sums = splitInfo ? splitInfo.sumKeys || [] : null;
     if (sums && !sums.length) out.push('No number on the sheet totals as a Sum, so there is nothing to split. Add one, such as SUM(Sales).');
     else if (sums && cfg.split.measure && !sums.includes(cfg.split.measure)) {
       const nm = k => (cols.find(c => c.key === k) || {}).name || k;
       out.push(nm(cfg.split.measure) + " doesn't total as a Sum, so the chart splits " + nm(sums[0]) + ' instead.');
     }
-    const distinct = new Set(colorsFor(vals)).size;
-    if (vals.length > distinct) out.push('This split has ' + vals.length + ' values but only ' + distinct + ' distinct colors, so colors repeat in both chart styles. Consider fewer values, or add colors under Style → Chart colors.');
-    else if (vals.length > MIX_PALETTE.length && cfg.split.chart === 'pie') out.push('With ' + vals.length + ' values, a 100% bar is easier to read than a pie.');
+    // Past 60 values there are no names to match pins against, so count the palette's colors for that many values.
+    const distinct = new Set(colorsFor(vals.length ? vals : Array.from({ length: nv }, (_, i) => '\u0000' + i))).size;
+    if (nv >= 7) out.push('Charts like this read best with about 6 values or fewer. With more, consider grouping the smaller values into Other in Tableau, with a group or a calculated field.');
+    if (nv > distinct) out.push('This split has ' + nv + ' values but only ' + distinct + ' distinct colors, so colors repeat in both chart styles. Consider fewer values, or add colors under Style → Chart colors.');
     return out;
   }
 

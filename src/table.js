@@ -775,17 +775,24 @@
       return out;
     }
 
-    // For Format: which number columns total as a Sum (the chart can split those), and how many table rows each text
-    // field's split would leave from the rows Tableau sends. Table filters, search and Top N are not counted.
+    // For Format: which number columns total as a Sum (the chart can split those), and for every text field how many
+    // values it has and how many table rows its split would leave from the rows Tableau sends. Table filters, search and
+    // Top N are not counted. Fields past 60 values are counted too; only their value lists are left out.
     splitInfoForFormat() {
       const src = this.store.src || this.store;
       const real = src.columns.filter(c => !c.virtual);
       const nums = real.filter(c => c.isNum);
       const specs = this.rollSpecs(src, nums);
       const sumKeys = nums.filter((c, j) => specs[j].type === 'sum').map(c => c.key);
-      const values = this.mixValuesForFormat(), counts = {};
-      if (src.complete && src.n <= 200000) for (const k of Object.keys(values)) counts[k] = this.splitGroups(src, real.filter(c => !c.isNum && c.key !== k)).length;
-      return { sumKeys, source: src.n, counts };
+      const counts = {}, nValues = {};
+      for (const c of real) {
+        if (c.isNum) continue;
+        const seen = new Set(), f = src.fmt[c.key];
+        for (let i = 0; i < src.n; i++) seen.add(f[i] == null ? MIX_BLANK : f[i]);
+        nValues[c.key] = seen.size;
+        if (src.complete && src.n <= 200000) counts[c.key] = this.splitGroups(src, real.filter(x => !x.isNum && x.key !== c.key)).length;
+      }
+      return { sumKeys, source: src.n, counts, nValues };
     }
 
     // A chart can't go in a spreadsheet cell, so copies and downloads get one column per value, with its amount.
