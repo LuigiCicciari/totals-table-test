@@ -1054,7 +1054,7 @@
     }
 
     paramFor(col) {
-      const link = this.cfg.headerLinks[col.key];
+      const link = this.cfg.headerLinks[col.field || col.key];
       if (link === '') return null;
       if (link) return this.params.find(p => p.name.toLowerCase() === String(link).toLowerCase()) || null;
       const names = this.params.map(p => p.name);
@@ -1091,7 +1091,8 @@
 
     // Hidden by its own parameter or "Hide when" rule; a stacked line hidden this way is left out of its cell.
     ownHidden(col) {
-      const rule = this.cfg.hideWhen && this.cfg.hideWhen[col.key];
+      // The chart column follows the settings made on its split field.
+      const rule = this.cfg.hideWhen && this.cfg.hideWhen[col.field || col.key];
       if (rule && rule.param && rule.values) {
         const p = this.params.find(x => x.name.toLowerCase() === String(rule.param).toLowerCase());
         if (p) {
@@ -1199,7 +1200,7 @@
 
     // Membership is set by the author and never changes when columns move; the header spans each run of
     // adjacent members, so a member moved away shows the label again in its new spot.
-    groupOf(c) { return (c.virtual ? this.cfg.colGroups[c.srcKey] : this.cfg.colGroups[c.key]) || ''; }
+    groupOf(c) { return (c.virtual ? this.cfg.colGroups[c.srcKey] : this.cfg.colGroups[c.key] || (c.field && this.cfg.colGroups[c.field])) || ''; }
 
     groupNames() {
       const seen = [];
@@ -1262,7 +1263,7 @@
       const tests = [];
       const mode = this.cfg.filterMode;
       for (const c of cols) {
-        const f = !c.virtual && this.filters[c.key];
+        const f = !c.virtual && !c.chart && this.filters[c.key];
         if (!f) continue;
         if (c.isNum && (f.min !== '' && f.min != null || f.max !== '' && f.max != null)) {
           const lo = f.min === '' || f.min == null ? -Infinity : Number(f.min);
@@ -1287,7 +1288,7 @@
       if (this.search) {
         const q = this.search.toLowerCase();
         // Matches what each cell shows, so a link labeled "View" isn't found by its hidden address.
-        const shown = this.withStackIns(cols).filter(c => !c.virtual).map(c => {
+        const shown = this.withStackIns(cols).filter(c => !c.virtual && !c.chart).map(c => {
           const l = this.linkFor(c);
           return l && l.label ? i => this.shownText(c, i) : (f => i => f[i])(st.fmt[c.key]);
         });
@@ -2003,7 +2004,7 @@
         h += `<div class="tp-frow"${ri('f')}>`;
         cols.forEach((c, i) => {
           const f = this.filters[c.key] || {};
-          if (c.virtual) { h += `<div ${this.cellAttrs(c, 'tp-f')}></div>`; return; }
+          if (c.virtual || c.chart) { h += `<div ${this.cellAttrs(c, 'tp-f')}></div>`; return; }
           h += `<div ${this.cellAttrs(c, 'tp-f')}>` + (c.isNum
             ? `<input data-i="${i}" data-k="min" type="number" step="any" placeholder="min" value="${esc(f.min || '')}" aria-label="Minimum ${esc(c.label)}"><input data-i="${i}" data-k="max" type="number" step="any" placeholder="max" value="${esc(f.max || '')}" aria-label="Maximum ${esc(c.label)}">`
             : `<input data-i="${i}" data-k="text" type="search" placeholder="Filter" value="${esc(f.text || '')}" aria-label="Filter ${esc(c.label)}">`) + '</div>';
@@ -2645,7 +2646,8 @@
       const g = this.normRange();
       if (!g || g.c0 !== g.c1) return null;
       const col = this.view.cols[g.c0];
-      if (!col || col.virtual) return null;
+      // A chart cell's value is a hidden share, not something to keep or exclude.
+      if (!col || col.virtual || col.chart) return null;
       const fmt = this.store.fmt[col.key];
       const vals = new Set();
       for (let r = g.r0; r <= g.r1 && vals.size <= 50; r++) {
@@ -4015,7 +4017,7 @@
           if (last && last.label === s.label && last.end + 1 === start) last.end = end;
           else out.push({ label: s.label, start, end });
           return out;
-        }, []).filter(s => s.label) : null,
+        }, []).filter(s => s.label && s.end >= s.start) : null,
         // Stacked lines get no conditional formatting on screen, so not in the file either.
         format: (sc, v, isTotal) => lineKeys.has(sc.key) || sc.slice != null ? null : this.cellFormat(this.colDef(sc.key), v, isTotal),
         info: this.cfg.export.infoSheet ? this.downloadInfo() : null,
@@ -4032,7 +4034,7 @@
       const filt = [];
       const how = { startswith: 'starts with', exact: 'is' }[this.cfg.filterMode] || 'contains';
       for (const c of this.view.cols) {
-        const f = !c.virtual && this.filters[c.key];
+        const f = !c.virtual && !c.chart && this.filters[c.key];
         if (!f) continue;
         const has = x => x !== '' && x != null;
         if (c.isNum && (has(f.min) || has(f.max))) filt.push(c.label + ': ' + (has(f.min) && has(f.max) ? f.min + ' to ' + f.max : has(f.min) ? 'at least ' + f.min : 'at most ' + f.max));

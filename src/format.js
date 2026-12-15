@@ -746,6 +746,7 @@
     const add = k => { if (!keys.includes(k)) keys.push(k); };
     for (const [h, t] of Object.entries(cfg.columnTypes)) for (const l of t.lines) if (l.field === '__pct:' + h || l.field === '__pgrp:' + h) add(l.field);
     for (const k of cfg.layout.pct || []) add('__pct:' + k);
+    for (const d of cfg.layout.calc || []) if (d && d.kind === 'pgrp') add('__pgrp:' + d.src);
     for (const k of Object.keys(cfg.colFormat)) if (/^__p(ct|grp):/.test(k)) add(k);
     const dash = '<td><span class="muted">—</span></td>';
     return keys.map(v => {
