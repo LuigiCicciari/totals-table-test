@@ -4,7 +4,7 @@
 
   const R = window.TPRules;
   const $ = id => document.getElementById(id);
-  let cfg, cols, params, sheet, legacyAtOpen = false, splitShown = false, srcValues = {}, splitInfo = null, tpsPalettes = [];
+  let cfg, cols, params, sheet, legacyAtOpen = false, splitShown = false, savedSort = null, srcValues = {}, splitInfo = null, tpsPalettes = [];
   const MIX_PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
   const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -135,8 +135,10 @@
     $('splitMeasure').innerHTML = '<option value="">First column that adds up</option>' + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
     $('splitMeasure').value = nums.some(c => c.key === sp.measure) ? sp.measure : '';
     const vals = srcValues[$('splitField').value] || [];
-    $('splitSortBy').innerHTML = '<option value="">The largest value overall</option>' + vals.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
-    $('splitSortBy').value = vals.includes(sp.sortBy) ? sp.sortBy : '';
+    // A saved choice the list can't show (past 60 values, or gone from the data for now) stays, so Save doesn't drop it.
+    const keep = savedSort && savedSort.sortBy && savedSort.field === $('splitField').value && !vals.includes(savedSort.sortBy) ? savedSort.sortBy : null;
+    $('splitSortBy').innerHTML = '<option value="">The largest value overall</option>' + vals.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + (keep ? `<option value="${esc(keep)}">${esc(keep)} (saved)</option>` : '');
+    $('splitSortBy').value = vals.includes(sp.sortBy) || (keep && sp.sortBy === keep) ? sp.sortBy : '';
     const on = !!$('splitField').value;
     ['splitChart', 'splitMeasure', 'splitSortBy'].forEach(id => { $(id).disabled = !on; });
     $('splitNote').textContent = on ? splitNotes($('splitField').value, vals).join(' ') : '';
@@ -149,7 +151,8 @@
     const n = splitInfo && splitInfo.counts && splitInfo.counts[field];
     const nv = vals.length || (splitInfo && splitInfo.nValues && splitInfo.nValues[field]) || 0;
     if (n != null) out.push('Splitting by ' + name + ' combines ' + splitInfo.source.toLocaleString() + ' source rows into ' + n.toLocaleString() + ' table rows, before any table filters.');
-    if (!vals.length && nv) out.push('This field has more than 60 values. The charts still work, but Sort by share of and color pins aren\'t available, so rows sort by the largest value and colors come from the palette.');
+    else if (splitInfo && splitInfo.complete) out.push('Save to see how many table rows splitting by ' + name + ' leaves.');
+    if (!vals.length && nv) out.push('This field has ' + nv.toLocaleString() + ' values. The charts still work, but Sort by share of and color pins aren\'t available, so rows sort by the largest value and colors come from the palette.');
     const sums = splitInfo ? splitInfo.sumKeys || [] : null;
     if (sums && !sums.length) out.push('No number on the sheet totals as a Sum, so there is nothing to split. Add one, such as SUM(Sales).');
     else if (sums && cfg.split.measure && !sums.includes(cfg.split.measure)) {
@@ -917,6 +920,7 @@
     cols = p.columns || [];
     srcValues = p.values && typeof p.values === 'object' ? p.values : {};
     splitInfo = p.splitInfo && typeof p.splitInfo === 'object' ? p.splitInfo : null;
+    savedSort = { field: cfg.split.field, sortBy: cfg.split.sortBy };
     // A to Z, ignoring case, with numbers in order ("Column 2" before "Column 10").
     params = (p.params || []).slice().sort(new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare);
     sheet = p.sheet || '';
