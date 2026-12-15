@@ -4,7 +4,9 @@
 
   const R = window.TPRules;
   const $ = id => document.getElementById(id);
-  let cfg, cols, params, sheet, legacyAtOpen = false;
+  let cfg, cols, params, sheet, legacyAtOpen = false, splitShown = false, srcValues = {}, tpsPalettes = [];
+  const MIX_PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
+  const HEX = /^#[0-9a-f]{6}$/i;
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
@@ -51,6 +53,7 @@
 
   function readSimple() {
     readStyle();
+    readSplit();
     cfg.showFilters = $('showFilters').checked;
     cfg.filterMode = $('filterMode').value;
     cfg.showSearch = $('showSearch').checked;
@@ -119,7 +122,105 @@
       </select>`;
   }
 
+  // ---------- split rows ----------
+
+  function renderSplit() {
+    splitShown = true;
+    const sp = cfg.split;
+    const text = cols.filter(c => !c.isNum);
+    $('splitField').innerHTML = '<option value="">None</option>' + text.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
+    $('splitField').value = text.some(c => c.key === sp.field) ? sp.field : '';
+    $('splitChart').value = sp.chart;
+    const nums = cols.filter(c => c.isNum);
+    $('splitMeasure').innerHTML = '<option value="">First column that adds up</option>' + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
+    $('splitMeasure').value = nums.some(c => c.key === sp.measure) ? sp.measure : '';
+    const vals = srcValues[$('splitField').value] || [];
+    $('splitSortBy').innerHTML = '<option value="">The largest value overall</option>' + vals.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    $('splitSortBy').value = vals.includes(sp.sortBy) ? sp.sortBy : '';
+    const on = !!$('splitField').value;
+    ['splitChart', 'splitMeasure', 'splitSortBy'].forEach(id => { $(id).disabled = !on; });
+    $('splitNote').textContent = on ? (vals.length > 12 ? 'This field has ' + vals.length + ' values; a pie reads best with a handful.' : '') : '';
+  }
+
+  function readSplit() {
+    if (!splitShown) return;
+    cfg.split = { field: $('splitField').value, chart: $('splitChart').value === 'bar' ? 'bar' : 'pie', measure: $('splitMeasure').value, sortBy: $('splitSortBy').value };
+  }
+
+  // ---------- chart colors ----------
+
+  // A .tps file lists palettes as <color-palette name=".." type="regular"><color>#99c221</color>...</color-palette>.
+  function parseTps(text) {
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.querySelector('parsererror')) return null;
+    return Array.from(doc.getElementsByTagName('color-palette')).map(p => ({
+      name: p.getAttribute('name') || 'Unnamed',
+      type: p.getAttribute('type') || 'regular',
+      colors: Array.from(p.getElementsByTagName('color')).map(c => c.textContent.trim().toLowerCase()).filter(c => HEX.test(c)).slice(0, 40)
+    })).filter(p => p.colors.length);
+  }
+
+  function renderColors() {
+    const cc = cfg.chartColors;
+    const list = cc.colors.length ? cc.colors : MIX_PALETTE;
+    $('ccChips').innerHTML = list.map(c => `<span class="ccchip" style="background:${c}" title="${c}"></span>`).join('');
+    $('ccName').textContent = cc.colors.length ? (cc.name || 'Your colors') : 'Default colors';
+    const vals = srcValues[cfg.split.field] || [];
+    $('ccPinTable').hidden = !vals.length;
+    if (!vals.length) { $('ccNote').textContent = cfg.split.field ? '' : 'Pick a field under Columns & totals → Split rows by to pin colors to its values.'; return; }
+    // The same order the table uses: pinned values keep their color, the rest take the palette in turn.
+    const pinned = Object.values(cc.pins);
+    const pal = list.filter(c => !pinned.includes(c));
+    const use = pal.length ? pal : list;
+    let n = 0;
+    $('ccPins').innerHTML = vals.map(v => {
+      const pin = cc.pins[v];
+      const col = pin || use[n++ % use.length];
+      return `<tr><td>${esc(v)}</td><td><input type="color" value="${col}" data-v="${esc(v)}" aria-label="Color for ${esc(v)}"></td><td><input type="checkbox" data-pin="${esc(v)}"${pin ? ' checked' : ''} aria-label="Pin the color for ${esc(v)}"></td></tr>`;
+    }).join('');
+  }
+
+  function setPalette(colors, name) {
+    cfg.chartColors.colors = colors.slice(0, 40);
+    cfg.chartColors.name = name || '';
+    renderColors();
+  }
+
+  function wireColors() {
+    $('ccImport').addEventListener('click', () => $('ccFile').click());
+    $('ccFile').addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      f.text().then(t => {
+        const pals = parseTps(t);
+        if (!pals) { $('ccNote').textContent = f.name + " isn't a palette file Totals Table can read."; return; }
+        tpsPalettes = pals.filter(p => p.type === 'regular');
+        if (!tpsPalettes.length) { $('ccNote').textContent = 'No color palettes for categories in ' + f.name + '.'; $('ccPickWrap').hidden = true; return; }
+        $('ccPick').innerHTML = '<option value="">Choose…</option>' + tpsPalettes.map((p, i) => `<option value="${i}">${esc(p.name)} (${p.colors.length})</option>`).join('');
+        $('ccPickWrap').hidden = false;
+        $('ccNote').textContent = tpsPalettes.length + (tpsPalettes.length === 1 ? ' palette' : ' palettes') + ' found in ' + f.name + '. Choose one.';
+        $('ccPick').focus();
+      });
+    });
+    $('ccPick').addEventListener('change', e => { const p = tpsPalettes[+e.target.value]; if (p) { setPalette(p.colors, p.name); $('ccNote').textContent = 'Using ' + p.name + '.'; } });
+    $('ccDefault').addEventListener('click', () => { setPalette([], ''); $('ccNote').textContent = 'Using the default colors.'; });
+    $('ccPasteApply').addEventListener('click', () => {
+      const list = ($('ccPaste').value.match(/#?[0-9a-f]{6}\b/gi) || []).map(c => ('#' + c.replace('#', '')).toLowerCase());
+      if (!list.length) { $('ccNote').textContent = 'Colors need 6-digit codes like #4E79A7.'; return; }
+      setPalette(list, 'Pasted colors');
+      $('ccNote').textContent = 'Using ' + list.length + (list.length === 1 ? ' color.' : ' colors.');
+    });
+    $('ccPins').addEventListener('change', e => {
+      const t = e.target, pins = cfg.chartColors.pins;
+      if (t.type === 'color') pins[t.dataset.v] = t.value.toLowerCase();
+      else if (t.dataset.pin != null) { if (t.checked) pins[t.dataset.pin] = t.closest('tr').querySelector('input[type="color"]').value.toLowerCase(); else delete pins[t.dataset.pin]; }
+      renderColors();
+    });
+  }
+
   function renderColumns() {
+    renderSplit();
     // Without parameters in the workbook, the two parameter settings have nothing to offer, so their columns go.
     document.querySelectorAll('#tab-columns .pcol').forEach(th => { th.hidden = !params.length; });
     $('noParams').hidden = !!params.length;
@@ -577,6 +678,7 @@
 
   function renderStyle() {
     styleShown = true;
+    renderColors();
     const st = cfg.style;
     $('stSize').value = st.size;
     $('stDensity').value = st.density;
@@ -765,6 +867,8 @@
       }
     });
     $('fmtRows').addEventListener('change', onFmtChange);
+    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy'].forEach(id => $(id).addEventListener('change', () => { readSplit(); renderSplit(); }));
+    wireColors();
     $('partsBtn').addEventListener('click', partsAsk);
     $('safeTotals').addEventListener('change', e => { cfg.totalsDefaults = e.target.checked ? 'safe' : 'legacy'; renderColumns(); });
     $('partsFill').addEventListener('click', partsFill);
@@ -781,6 +885,7 @@
     cfg = TPMergeConfig(p.config);
     legacyAtOpen = cfg.totalsDefaults === 'legacy';
     cols = p.columns || [];
+    srcValues = p.values && typeof p.values === 'object' ? p.values : {};
     // A to Z, ignoring case, with numbers in order ("Column 2" before "Column 10").
     params = (p.params || []).slice().sort(new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare);
     sheet = p.sheet || '';
