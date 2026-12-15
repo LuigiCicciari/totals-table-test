@@ -152,7 +152,8 @@
     const nv = vals.length || (splitInfo && splitInfo.nValues && splitInfo.nValues[field]) || 0;
     if (n != null) out.push('Splitting by ' + name + ' combines ' + splitInfo.source.toLocaleString() + ' source rows into ' + n.toLocaleString() + ' table rows, before any table filters.');
     else if (splitInfo && splitInfo.complete) out.push('Save to see how many table rows splitting by ' + name + ' leaves.');
-    if (!vals.length && nv) out.push('This field has ' + nv.toLocaleString() + ' values. The charts still work, but Sort by share of and color pins aren\'t available, so rows sort by the largest value and colors come from the palette.');
+    const kept = !vals.length && $('splitSortBy').value;
+    if (!vals.length && nv) out.push('This field has ' + nv.toLocaleString() + ' values. The charts still work, but ' + (kept ? 'new share-sort values and color pins can\'t be chosen here. Rows keep sorting by share of ' + kept + ', and colors come from the palette.' : 'Sort by share of and color pins aren\'t available, so rows sort by the largest value and colors come from the palette.'));
     const sums = splitInfo ? splitInfo.sumKeys || [] : null;
     if (sums && !sums.length) out.push('No number on the sheet totals as a Sum, so there is nothing to split. Add one, such as SUM(Sales).');
     else if (sums && cfg.split.measure && !sums.includes(cfg.split.measure)) {
@@ -901,7 +902,12 @@
       }
     });
     $('fmtRows').addEventListener('change', onFmtChange);
-    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy'].forEach(id => $(id).addEventListener('change', () => { readSplit(); renderSplit(); }));
+    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy'].forEach(id => $(id).addEventListener('change', () => {
+      readSplit();
+      // Switching back to the saved field brings back its saved share sort.
+      if (id === 'splitField' && savedSort && savedSort.sortBy && savedSort.field === cfg.split.field) cfg.split.sortBy = savedSort.sortBy;
+      renderSplit();
+    }));
     wireColors();
     $('partsBtn').addEventListener('click', partsAsk);
     $('safeTotals').addEventListener('change', e => { cfg.totalsDefaults = e.target.checked ? 'safe' : 'legacy'; renderColumns(); });
