@@ -151,7 +151,7 @@
     $('splitScaleBox').hidden = !trend;
     $('splitScale').value = sp.scale === 'shared' ? 'shared' : '';
     const nums = cols.filter(c => c.isNum);
-    $('splitMeasure').innerHTML = '<option value="">First column that adds up</option>' + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
+    $('splitMeasure').innerHTML = `<option value="">${trend ? 'First sum or ratio column' : 'First column that adds up'}</option>` + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
     $('splitMeasure').value = nums.some(c => c.key === sp.measure) ? sp.measure : '';
     const vals = trend ? [] : srcValues[$('splitField').value] || [];
     if (trend) {

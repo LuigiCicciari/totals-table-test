@@ -339,6 +339,14 @@
         }
         c.fmtSig = sig;
       }
+      // A trend sorted by its latest period shows that period's value, so it takes its number's format, overrides
+      // included. Sorted by change it stays a percentage.
+      const mx = st.mix, chart = mx && mx.trend && mx.sortBy !== 'change' && this.colDef(MIX_KEY), m = chart && this.colDef(mx.measure);
+      if (m && st.complete && chart.spec !== m.spec) {
+        chart.spec = m.spec;
+        chart.excelFmt = m.excelFmt;
+        st.fmt[MIX_KEY] = st.raw[MIX_KEY].map(v => v === v && v != null ? R.formatNumber(v, m.spec) : null);
+      }
     }
 
     async saveConfig() {
