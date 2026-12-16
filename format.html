@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Totals Table: Format</title>
-  <link rel="stylesheet" href="css/format.css?v=202612161200">
+  <link rel="stylesheet" href="css/format.css?v=202612162000">
 </head>
 <body>
   <header>
@@ -80,12 +80,13 @@
       </details>
       <fieldset id="splitBox">
         <legend>Split rows by</legend>
-        <p class="muted small">Put a field such as Segment on the sheet and pick it here: its rows roll up into one row each, and a chart column shows each row's mix. Every number column totals its split rows by its own rule; a column that can't roll up (an average, a count, a distinct count, a median) stays blank. Rows sort by one value's share. Hover a chart for its breakdown.</p>
+        <p class="muted small">Put a field such as Segment on the sheet and pick it here: its rows roll up into one row each, and a chart column shows each row's mix. Every number column totals its split rows by its own rule; a column that can't roll up (an average, a count, a distinct count, a median) stays blank. Rows sort by one value's share. Hover a chart for its breakdown. Pick a date field, such as Order Month, to show a small trend in each row instead.</p>
         <div class="splitgrid">
           <label class="field">Field <select id="splitField"><option value="">None</option></select></label>
-          <label class="field">Chart <select id="splitChart"><option value="pie">Pie</option><option value="bar">100% bar</option></select></label>
-          <label class="field">Split this number (one that adds up) <select id="splitMeasure"></select></label>
-          <label class="field">Sort by share of <select id="splitSortBy"></select></label>
+          <label class="field">Chart <select id="splitChart"><option value="pie">Pie</option><option value="bar">100% bar</option><option value="line">Trend line</option><option value="cols">Trend columns</option></select></label>
+          <label class="field"><span id="splitMeasureLbl">Split this number (one that adds up)</span> <select id="splitMeasure"></select></label>
+          <label class="field"><span id="splitSortLbl">Sort by share of</span> <select id="splitSortBy"></select></label>
+          <label class="field" id="splitScaleBox" hidden>Scale <select id="splitScale"><option value="">Each row on its own scale</option><option value="shared">One scale for all rows</option></select></label>
         </div>
         <p class="muted small" id="splitNote" role="status"></p>
       </fieldset>
@@ -230,10 +231,10 @@
   </footer>
 
   <script src="lib/tableau.extensions.1.latest.min.js"></script>
-  <script src="src/boot.js?v=202612161200"></script>
-  <script src="src/rules.js?v=202612161200"></script>
-  <script src="src/exporter.js?v=202612161200"></script>
-  <script src="src/table.js?v=202612161200"></script>
-  <script src="src/format.js?v=202612161200"></script>
+  <script src="src/boot.js?v=202612162000"></script>
+  <script src="src/rules.js?v=202612162000"></script>
+  <script src="src/exporter.js?v=202612162000"></script>
+  <script src="src/table.js?v=202612162000"></script>
+  <script src="src/format.js?v=202612162000"></script>
 </body>
 </html>

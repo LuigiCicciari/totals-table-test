@@ -16,6 +16,7 @@
   const MIX_BLANK = '(blank)';
   const MIX_LIST = 12;
   const MIX_NONE = 'No number on the sheet totals as a Sum, so there is nothing to split. Add one, such as SUM(Sales).';
+  const TREND_NONE = 'No number on the sheet totals as a Sum or a ratio, so there is nothing to show. Add one, such as SUM(Sales).';
   const MIX_PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
   const ROW_PX = { compact: 22, normal: 26, roomy: 32, tall: 64 };
   // Row height in pixels; Custom ignores text size, the named heights grow 2px for large text.
@@ -23,7 +24,7 @@
   // How many stacked lines fit in a row of this height.
   const linesFit = (h, size) => Math.max(1, Math.floor((h - 6) / (size === 'large' ? 17 : size === 'small' ? 14 : 15)));
   // Semantic version (MAJOR.MINOR.PATCH); see CHANGELOG.md. The ?v= tags in the HTML are only for browser caches.
-  const VERSION = '1.9.1';
+  const VERSION = '1.10.0';
   const calcKey = d => d.kind === 'rank' ? '__rank:' + (d.dir || 'desc') + ':' + d.src : d.kind === 'run' || d.kind === 'pgrp' ? '__' + d.kind + ':' + d.src : '__' + d.kind + ':' + d.src + '|' + d.other;
 
   function defaults() {
@@ -67,7 +68,7 @@
       totalsDefaults: 'safe',
       // Split rows by a text field on the sheet: one row per combination of the other text columns, rolled up from the
       // split rows, with a chart column showing each row's mix of the split values.
-      split: { field: '', measure: '', chart: 'pie', sortBy: '' },
+      split: { field: '', measure: '', chart: 'pie', sortBy: '', scale: '' },
       // Chart colors: a palette in order, plus colors pinned to values.
       chartColors: { colors: [], name: '', pins: {} },
       // Whole-table look. The defaults are the original design, so nothing changes until an author sets something.
@@ -90,7 +91,8 @@
     if (out.totals.subtotals !== 'below') out.totals.subtotals = 'above';
     out.export = pick(defaults().export, saved.export);
     out.split = pick(defaults().split, saved.split);
-    if (out.split.chart !== 'bar') out.split.chart = 'pie';
+    if (!['bar', 'line', 'cols'].includes(out.split.chart)) out.split.chart = 'pie';
+    if (out.split.scale !== 'shared') out.split.scale = '';
     const cc = saved.chartColors && typeof saved.chartColors === 'object' ? saved.chartColors : {};
     const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
     out.chartColors = { colors: Array.isArray(cc.colors) ? cc.colors.filter(hex).slice(0, 40) : [], name: typeof cc.name === 'string' ? cc.name.slice(0, 80) : '', pins: Object.create(null) };
@@ -555,16 +557,32 @@
       const specs = this.rollSpecs(src, numCols);
       const list = this.splitGroups(src, keyCols);
       const sf = src.fmt[fc.key];
-      const seen = new Set();
-      for (let i = 0; i < src.n; i++) seen.add(sf[i] == null ? MIX_BLANK : sf[i]);
-      const values = Array.from(seen).sort(collator.compare);
+      // A date field can draw a trend instead: its periods in date order, rows with no date left out of the chart.
+      const dArr = fc.isDate ? src.raw[fc.key] : src.dates[fc.key] || null;
+      const trend = !!dArr && (sp.chart === 'line' || sp.chart === 'cols');
+      let values;
+      if (trend) {
+        const tm = new Map();
+        for (let i = 0; i < src.n; i++) if (dArr[i] != null && sf[i] != null && !tm.has(sf[i])) tm.set(sf[i], dArr[i]);
+        values = Array.from(tm.keys()).sort((a, b) => tm.get(a) - tm.get(b) || collator.compare(a, b));
+      } else {
+        const seen = new Set();
+        for (let i = 0; i < src.n; i++) seen.add(sf[i] == null ? MIX_BLANK : sf[i]);
+        values = Array.from(seen).sort(collator.compare);
+      }
       const vi = new Map(values.map((v, k) => [v, k]));
-      // The chart splits the chosen measure if it adds up, else the first column that does.
+      // The chart splits the chosen measure if it adds up, else the first column that does. A trend can also show a
+      // ratio, rebuilt in each period from its parts.
       const sums = numCols.filter((c, j) => specs[j].type === 'sum');
-      const measure = (sums.find(c => c.key === sp.measure) || sums[0] || {}).key || null;
-      const mspec = (numCols.find(c => c.key === measure) || {}).spec;
+      const fits = trend ? numCols.filter((c, j) => specs[j].type === 'sum' || specs[j].type === 'ratio') : sums;
+      const measure = (fits.find(c => c.key === sp.measure) || sums[0] || fits[0] || {}).key || null;
+      const mt = measure ? specs[numCols.findIndex(c => c.key === measure)] : null;
+      const ratio = trend && !!mt && mt.type === 'ratio';
+      const mcol = numCols.find(c => c.key === measure) || {};
+      const mspec = mcol.spec;
+      const byValue = trend && sp.sortBy !== 'change' && mspec;
       const mc = { key: MIX_KEY, name: fc.name, field: fc.key, fieldId: fc.fieldId, index: fc.index, isNum: true, chart: true, dataType: 'float',
-        spec: Object.assign({ cur: '', pct: true, dec: 0, group: false, scale: '', neg: 'minus' }, R.localeOf(mspec), { curPost: false, curSp: '' }), excelFmt: '0%' };
+        spec: byValue ? Object.assign({}, mspec) : Object.assign({ cur: '', pct: true, dec: 0, group: false, scale: '', neg: 'minus' }, R.localeOf(mspec), { curPost: false, curSp: '' }), excelFmt: byValue ? mcol.excelFmt : '0%' };
       // Number columns get their own copies, starting from Tableau's format, so format overrides apply to the rolled-up
       // rows on their own and the sheet's rows keep theirs.
       const own = new Map(numCols.map(c => {
@@ -597,21 +615,43 @@
       out.tuple = list.map(g => src.tuple[g[0]]);
       out.tupleAll = new Map(list.map(g => [src.tuple[g[0]], g.map(i => src.tuple[i])]));
       const m = measure ? src.raw[measure] : null;
+      const P = values.length;
+      // A ratio trend keeps each period's numerator and denominator side by side, so groups add them up before dividing.
+      const W = ratio ? P * 2 : P;
+      const mN = ratio ? src.raw[mt.numKey] : m, mD = ratio ? src.raw[mt.denKey] : null;
       const parts = list.map(g => {
-        const a = new Float64Array(values.length);
-        if (m) for (const i of g) { const v = m[i]; if (v === v) a[vi.get(sf[i] == null ? MIX_BLANK : sf[i])] += v; }
+        const a = new Float64Array(W);
+        if (trend) {
+          if (mN) for (const i of g) {
+            const k = vi.get(sf[i]);
+            if (k === undefined || dArr[i] == null) continue;
+            const v = mN[i];
+            if (v === v) a[k] += v;
+            if (mD) { const y = mD[i]; if (y === y) a[P + k] += y; }
+          }
+        } else if (m) for (const i of g) { const v = m[i]; if (v === v) a[vi.get(sf[i] == null ? MIX_BLANK : sf[i])] += v; }
         return a;
       });
-      // Sorting the chart column orders rows by one value's share: the chosen one, else the largest overall.
-      let sortIdx = values.indexOf(sp.sortBy);
-      if (sortIdx < 0) {
-        const tot = new Float64Array(values.length);
-        for (const a of parts) for (let k = 0; k < a.length; k++) if (a[k] > 0) tot[k] += a[k];
-        sortIdx = tot.reduce((b, v, k) => v > tot[b] ? k : b, 0);
+      let sortIdx = -1;
+      if (!trend) {
+        // Sorting the chart column orders rows by one value's share: the chosen one, else the largest overall.
+        sortIdx = values.indexOf(sp.sortBy);
+        if (sortIdx < 0) {
+          const tot = new Float64Array(values.length);
+          for (const a of parts) for (let k = 0; k < a.length; k++) if (a[k] > 0) tot[k] += a[k];
+          sortIdx = tot.reduce((b, v, k) => v > tot[b] ? k : b, 0);
+        }
       }
-      out.mix = { field: fc.key, name: fc.name, measure, values, parts, sortIdx, sortBy: values[sortIdx] || '', rows: src.n };
+      out.mix = { field: fc.key, name: fc.name, measure, values, parts, sortIdx, sortBy: trend ? (sp.sortBy === 'change' ? 'change' : '') : values[sortIdx] || '', rows: src.n,
+        width: W, trend, chart: trend ? sp.chart : sp.chart === 'bar' ? 'bar' : 'pie', ratio, mult: ratio ? mt.multiplier || 1 : 1, scale: sp.scale === 'shared' ? 'shared' : '' };
+      if (trend) {
+        // One scale for all rows comes from the rows themselves; totals and subtotals keep their own.
+        let lo = Infinity, hi = -Infinity;
+        for (const a of parts) for (const v of this.trendSeries(a, out.mix)) if (v != null && v === v) { if (v < lo) lo = v; if (v > hi) hi = v; }
+        out.mix.range = lo <= hi ? [lo, hi] : null;
+      }
       for (let i = 0; i < out.n; i++) {
-        const s = this.mixShare(parts[i], out.mix);
+        const s = this.mixSortVal(parts[i], out.mix);
         out.raw[MIX_KEY].push(s == null ? NaN : s);
         out.fmt[MIX_KEY].push(s == null ? null : R.formatNumber(s, mc.spec));
       }
@@ -655,10 +695,45 @@
       if (!mx) return null;
       this.mixCache = this.mixCache || new WeakMap();
       if (Array.isArray(rows) && this.mixCache.has(rows) && this.mixCache.get(rows).mx === mx) return this.mixCache.get(rows).a;
-      const a = new Float64Array(mx.values.length);
+      const a = new Float64Array(mx.width || mx.values.length);
       for (const i of rows) { const p = mx.parts[i]; for (let k = 0; k < a.length; k++) a[k] += p[k]; }
       if (Array.isArray(rows)) this.mixCache.set(rows, { mx, a });
       return a;
+    }
+
+    // What sorting the chart column uses: a value's share, or for a trend its latest period or change over the range.
+    mixSortVal(a, mx) {
+      mx = mx || this.store.mix;
+      return mx && mx.trend ? this.trendSortVal(a, mx) : this.mixShare(a, mx);
+    }
+
+    // A trend's value in each period: a sum's amount (0 with no rows), or a ratio from its parts (none without a denominator).
+    trendSeries(a, mx) {
+      mx = mx || this.store.mix;
+      const P = mx.values.length, out = new Array(P);
+      for (let k = 0; k < P; k++) {
+        if (!a) { out[k] = null; continue; }
+        if (mx.ratio) { const d = a[P + k]; out[k] = d ? a[k] / d * mx.mult : null; } else out[k] = a[k];
+        if (out[k] != null && !isFinite(out[k])) out[k] = null;
+      }
+      return out;
+    }
+
+    // The first and last periods with a value, the highest and lowest, and the change over the range.
+    trendStats(s) {
+      let first = -1, last = -1, hi = -1, lo = -1;
+      s.forEach((v, k) => { if (v == null) return; if (first < 0) first = k; last = k; if (hi < 0 || v > s[hi]) hi = k; if (lo < 0 || v < s[lo]) lo = k; });
+      let prev = -1;
+      for (let k = last - 1; k >= 0; k--) if (s[k] != null) { prev = k; break; }
+      const change = first >= 0 && last > first && s[first] ? (s[last] - s[first]) / Math.abs(s[first]) : null;
+      const step = prev >= 0 && s[prev] ? (s[last] - s[prev]) / Math.abs(s[prev]) : null;
+      return { first, last, hi, lo, prev, change, step };
+    }
+
+    trendSortVal(a, mx) {
+      const s = this.trendSeries(a, mx), t = this.trendStats(s);
+      if (mx.sortBy === 'change') return t.change;
+      return t.last >= 0 ? s[t.last] : null;
     }
 
     // The sort value's share of the positive amounts; negative amounts are left out of the chart.
@@ -694,7 +769,27 @@
       return { items, neg, pos, text: x => x.v + ' ' + Math.round(x.share * 100) + '%', amt: x => R.formatNumber(x.amt, ms) };
     }
 
+    // "Sales by Order Month: 12 periods, January 2026 $1,200 to December 2026 $1,500, up 25%. Highest ..., lowest ...".
+    trendLabel(a) {
+      const mx = this.store.mix;
+      const mcol = this.colDef(mx.measure) || {};
+      const s = this.trendSeries(a), t = this.trendStats(s);
+      const f = k => mx.values[k] + ' ' + R.formatNumber(s[k], mcol.spec);
+      const head = (mcol.name || '') + ' by ' + mx.name + ': ';
+      if (t.last < 0) return head + 'nothing to show';
+      const gaps = s.filter(v => v == null).length;
+      return head + s.length + (s.length === 1 ? ' period' : ' periods') + ', ' + (t.first === t.last ? f(t.last) : f(t.first) + ' to ' + f(t.last) + this.trendChangeText(t.change)) + '. ' +
+        (t.first === t.last ? '' : 'Highest ' + f(t.hi) + ', lowest ' + f(t.lo) + '.') + (gaps ? ' ' + gaps + (gaps === 1 ? ' period has' : ' periods have') + ' no value.' : '');
+    }
+
+    trendChangeText(c) {
+      if (c == null) return '';
+      const p = Math.round(Math.abs(c) * 100);
+      return p === 0 ? ', about the same' : (c > 0 ? ', up ' : ', down ') + p + '%';
+    }
+
     mixLabel(a) {
+      if (this.store.mix.trend) return this.trendLabel(a);
       const m = this.mixItems(a);
       const items = m.items.slice().sort((x, y) => y.share - x.share);
       const more = items.slice(MIX_LIST);
@@ -707,7 +802,8 @@
     mixKeyText() {
       const mx = this.store.mix;
       if (!mx) return '';
-      if (!mx.measure) return 'chart by ' + mx.name + '. ' + MIX_NONE;
+      if (!mx.measure) return 'chart by ' + mx.name + '. ' + (mx.trend ? TREND_NONE : MIX_NONE);
+      if (mx.trend) return 'trend of ' + (this.colDef(mx.measure) || {}).name + ' by ' + mx.name + ', ' + this.trendScaleText() + ' ' + this.trendLabel(this.mixParts(this.view.idx || []));
       return 'chart of ' + (this.colDef(mx.measure) || {}).name + ' by ' + mx.name + '. ' + this.mixLabel(this.mixParts(this.view.idx || []));
     }
 
@@ -724,14 +820,16 @@
 
     mixTipShow(cell, at) {
       const head = cell.classList.contains('tp-h');
-      let a;
+      let a, isRow = false;
       if (head || cell.closest('.tp-trow')) a = this.mixParts(this.view.idx);
       else {
         const d = this.view.disp[this.rowAt(cell)];
+        isRow = typeof d === 'number';
         a = typeof d === 'object' ? this.mixParts(d.rows) : typeof d === 'number' ? this.store.mix.parts[d] : null;
       }
       if (!a) return this.mixTipHide();
       const mx = this.store.mix;
+      if (mx.trend) return this.tipPlace(cell, at, this.trendTipHtml(a, head, isRow));
       const m = this.mixItems(a);
       const colors = this.mixColors();
       const mname = (this.colDef(mx.measure) || {}).name || '';
@@ -750,6 +848,10 @@
         if (new Set(colors).size < mx.values.length) h += '<div class="tp-ctip-n">' + mx.values.length + ' values share ' + new Set(colors).size + ' colors, so some colors repeat</div>';
         if (m.neg) h += '<div class="tp-ctip-n">Negative values left out</div>';
       }
+      this.tipPlace(cell, at, h);
+    }
+
+    tipPlace(cell, at, h) {
       let tip = this.mixTip;
       if (!tip) { tip = this.mixTip = document.createElement('div'); tip.className = 'tp-ctip'; tip.setAttribute('role', 'tooltip'); tip.setAttribute('aria-hidden', 'true'); this.el.appendChild(tip); }
       tip.innerHTML = h;
@@ -762,6 +864,70 @@
     }
 
     mixTipHide() { if (this.mixTip && !this.mixTip.hidden) this.mixTip.hidden = true; }
+
+    trendScaleText() {
+      return this.store.mix.scale === 'shared' ? 'all rows on one scale (the totals and subtotal rows on their own).' : 'each row on its own scale, so the trends show shape, not size.';
+    }
+
+    // A larger trend with its periods (the latest dozen past that), the change over the range and the highest and lowest.
+    trendTipHtml(a, head, isRow) {
+      const mx = this.store.mix;
+      const mcol = this.colDef(mx.measure) || {};
+      const P = mx.values.length;
+      let h = `<div class="tp-ctip-h">${esc(mx.name + (head ? ' trend' : ''))}<span> · ${esc(mcol.name || '')}</span></div>`;
+      if (!mx.measure) return h + `<div class="tp-ctip-n">${esc(TREND_NONE)}</div>`;
+      if (head) {
+        h += `<div class="tp-ctip-n">${P ? esc(mx.values[0] + ' to ' + mx.values[P - 1] + ' (' + P + (P === 1 ? ' period' : ' periods') + ')') : 'No dates to show'}</div>`;
+        h += `<div class="tp-ctip-n">${esc(this.trendScaleText().replace(/^./, ch => ch.toUpperCase()))}</div>`;
+        h += `<div class="tp-ctip-n">Sorting this column orders rows by ${mx.sortBy === 'change' ? 'the change over the range' : 'the latest period'}.</div>`;
+        return h;
+      }
+      const s = this.trendSeries(a), t = this.trendStats(s);
+      if (t.last < 0) return h + '<div class="tp-ctip-n">Nothing to show</div>';
+      const f = v => v == null ? 'no value' : R.formatNumber(v, mcol.spec);
+      h += `<div class="tp-ctip-c">${this.trendSvg(a, isRow, true)}</div>`;
+      const from = P > MIX_LIST + 1 ? P - MIX_LIST : 0;
+      h += '<table>' + s.slice(from).map((v, n) => `<tr${from + n === t.last ? ' class="hl"' : ''}><td>${esc(mx.values[from + n])}</td><td class="n">${esc(f(v))}</td></tr>`).join('') + '</table>';
+      if (from) h += `<div class="tp-ctip-n">and ${from} earlier ${from === 1 ? 'period' : 'periods'}</div>`;
+      if (t.last > t.first) {
+        if (t.change != null) h += `<div class="tp-ctip-n">${esc(mx.values[t.first] + ' to ' + mx.values[t.last])}: ${esc(this.trendChangeText(t.change).slice(2))}</div>`;
+        h += `<div class="tp-ctip-n">Highest ${esc(mx.values[t.hi] + ' ' + f(s[t.hi]))}, lowest ${esc(mx.values[t.lo] + ' ' + f(s[t.lo]))}</div>`;
+      }
+      return h;
+    }
+
+    // A small line or column chart. Rows can share one scale; totals and subtotals always use their own.
+    trendSvg(a, shared, big) {
+      const mx = this.store.mix;
+      const s = this.trendSeries(a, mx), t = this.trendStats(s);
+      if (t.last < 0) return '';
+      let lo = Infinity, hi = -Infinity;
+      if (shared && mx.scale === 'shared' && mx.range) [lo, hi] = mx.range;
+      else for (const v of s) if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      const cols = mx.chart === 'cols';
+      if (cols) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+      if (hi === lo) { hi += Math.abs(hi) || 1; lo -= Math.abs(lo) || 1; }
+      const H = 20, pad = 2, P = s.length;
+      const y = v => (pad + (hi - v) / (hi - lo) * (H - 2 * pad)).toFixed(2);
+      const color = (this.cfg.chartColors.colors[0]) || MIX_PALETTE[0];
+      let body = '';
+      if (lo < 0 && hi > 0) body += `<line x1="0" x2="100" y1="${y(0)}" y2="${y(0)}" stroke="#8c959f" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+      if (cols) {
+        const bw = 100 / P, y0 = +y(0);
+        s.forEach((v, k) => {
+          if (v == null || v === 0) return;
+          const yv = +y(v), top = Math.min(yv, y0), ht = Math.max(Math.abs(yv - y0), 0.4);
+          body += `<rect x="${(k * bw + bw * 0.15).toFixed(3)}" y="${top.toFixed(2)}" width="${(bw * 0.7).toFixed(3)}" height="${ht.toFixed(2)}" fill="${color}"${k === t.last ? '' : ' fill-opacity="0.7"'}/>`;
+        });
+      } else {
+        const x = k => (P === 1 ? 50 : k / (P - 1) * 100).toFixed(3);
+        let d = '', open = false;
+        s.forEach((v, k) => { if (v == null) { open = false; return; } d += (open ? 'L' : 'M') + x(k) + ' ' + y(v); open = true; });
+        body += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${big ? 2 : 1.5}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+        body += `<path d="M${x(t.last)} ${y(s[t.last])}h0" stroke="${color}" stroke-width="${big ? 7 : 5}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+      }
+      return `<svg class="tp-mixc trend" viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(this.trendLabel(a))}">${body}</svg>`;
+    }
 
     // Each text column's values, for Format's "Sort by share of" and color pins; fields with too many values are left out.
     mixValuesForFormat() {
@@ -794,7 +960,9 @@
         nValues[c.key] = seen.size;
         if (src.complete && (all || c.key === this.cfg.split.field)) counts[c.key] = this.splitGroups(src, text.filter(x => x.key !== c.key)).length;
       }
-      return { sumKeys, source: src.n, counts, nValues, complete: !!src.complete };
+      const ratioKeys = nums.filter((c, j) => specs[j].type === 'ratio').map(c => c.key);
+      const dateKeys = text.filter(c => c.isDate || src.dates[c.key]).map(c => c.key);
+      return { sumKeys, ratioKeys, dateKeys, source: src.n, counts, nValues, complete: !!src.complete };
     }
 
     // A chart can't go in a spreadsheet cell, so copies and downloads get one column per value, with its amount.
@@ -805,9 +973,16 @@
       return mx.values.map((v, k) => ({ key: '__slice:' + k, slice: k, label: c.label + ' ' + v, name: c.label + ' ' + v, isNum: true, spec: m.spec, excelFmt: m.excelFmt, w: 100 }));
     }
 
+    // A value column's amount: the split value's amount, or a trend period's value (blank for a ratio with no value).
+    mixSliceVal(a, k) {
+      if (!a) return null;
+      return this.store.mix.trend ? this.trendSeries(a)[k] : a[k];
+    }
+
     // A pie, or a 100% bar, of the positive amounts.
-    mixSvg(a) {
+    mixSvg(a, shared) {
       if (!a) return '';
+      if (this.store.mix.trend) return this.trendSvg(a, shared);
       const m = this.mixItems(a);
       if (!m.items.length) return '';
       const colors = this.mixColors();
@@ -1160,7 +1335,7 @@
       let left = 0;
       const nFrozen = this.frozenCount(cols);
       cols.forEach((c, i) => {
-        c.w = Math.max(MIN_W, widths[c.key] || (c.chart ? (this.cfg.split.chart === 'bar' ? 150 : 96) : c.isNum ? 110 : 140));
+        c.w = Math.max(MIN_W, widths[c.key] || (c.chart ? (this.cfg.split.chart === 'pie' ? 96 : 150) : c.isNum ? 110 : 140));
         c.label = this.labelFor(c);
         c.frozen = i < nFrozen;
         c.left = left;
@@ -1385,6 +1560,7 @@
     }
 
     totalSpec(c) {
+      if (c.chart && this.store.mix.trend) return { type: 'mix', source: 'chart', text: 'The trend of ' + this.labelFor(this.colDef(this.store.mix.measure) || { name: '' }) + ' by ' + c.name + '; sorts by ' + (this.store.mix.sortBy === 'change' ? 'the change over the range' : 'the latest period') };
       if (c.chart) return { type: 'mix', source: 'chart', text: 'The mix of ' + this.labelFor(this.colDef(this.store.mix.measure) || { name: '' }) + ' by ' + c.name + (this.store.mix.sortBy ? '; sorts by the share of ' + this.store.mix.sortBy : '') };
       if (c.virtual) {
         if (c.vkind === 'rank') return { type: 'none', source: 'calc', text: 'No total for a rank; zeros rank last and blanks are not ranked' };
@@ -1431,7 +1607,7 @@
 
     // Difference columns total from their two columns' own totals, so ratio columns compare correctly.
     totalOf(c, rows, parentRows) {
-      if (c.chart) return this.mixShare(this.mixParts(rows));
+      if (c.chart) return this.mixSortVal(this.mixParts(rows));
       const t = c.total;
       if (t && t.type === 'pgrp') {
         const src = this.store.raw[c.srcKey];
@@ -2195,7 +2371,7 @@
         h += `<div class="tp-row${sel ? ' sel' : ''}${r % 2 ? ' odd' : ''}${tint ? ' rowcf' : ''}" role="row" aria-rowindex="${base + r}"${sel ? ' aria-selected="true"' : ''} data-r="${r}"${tint ? ` style="--tp-rowcf:${tint.slice(17, -1)}"` : ''}>`;
         for (let j = 0; j < cols.length; j++) {
           const inRange = rg && r >= rg.r0 && r <= rg.r1 && j >= rg.c0 && j <= rg.c1;
-          if (cols[j].chart) { h += `<div ${this.cellAttrs(cols[j], 'mix' + (inRange ? ' rg' : ''))} data-c="${j}">${this.mixSvg(st.mix.parts[d])}</div>`; continue; }
+          if (cols[j].chart) { h += `<div ${this.cellAttrs(cols[j], 'mix' + (inRange ? ' rg' : ''))} data-c="${j}">${this.mixSvg(st.mix.parts[d], true)}</div>`; continue; }
           const v = fmts[j][d];
           const f = fs[j];
           let inner = v == null ? nulls[j] : this.cfInner(f, mark(j, v));
@@ -2501,7 +2677,7 @@
       const hw = hl ? (parts.length ? Math.max(...parts.map(p => { ctx.font = fontOf(p); return width(p.textContent); })) : width(hl.textContent)) : 0;
       const head = hl ? Math.ceil(hw) + (hc.offsetWidth - hl.clientWidth) + 2 : width(c.label) + 40;
       // A pie only needs its own size; a bar keeps a readable length.
-      const cw = c.chart ? (this.cfg.split.chart === 'bar' ? 140 : 44) : w + 18;
+      const cw = c.chart ? (this.cfg.split.chart === 'pie' ? 44 : 140) : w + 18;
       const nw = Math.round(Math.max(MIN_W, Math.min(600, Math.max(cw, head))));
       if (nw !== c.w) this.updateLayout({ widths: Object.assign({}, this.ownLayout().widths, { [c.key]: nw }) });
     }
@@ -3007,7 +3183,7 @@
       // A stacked cell's extra fields are copied as columns of their own, right after it.
       const ecols = [];
       for (let j = c0; j <= c1; j++) { if (cols[j].chart) ecols.push(...this.mixSliceCols(cols[j])); else ecols.push(cols[j], ...(this.view.stk[j] || [])); }
-      const sliceText = (c, a) => a && a[c.slice] != null ? R.formatNumber(a[c.slice], c.spec) : '';
+      const sliceText = (c, a) => { const v = this.mixSliceVal(a, c.slice); return v != null ? R.formatNumber(v, c.spec) : ''; };
       if (headers) lines.push(ecols.map(c => safe(String(c.label).replace(/[\t\r\n]+/g, ' '))).join('\t'));
       for (const r of rows) {
         const d = typeof r === 'object' ? r.i : disp[r];
@@ -3494,7 +3670,8 @@
       const lay = this.layout;
       const edit = this.canEditLayout();
       const last = this.view.cols.length - 1;
-      const words = c.chart ? ['by share of ' + this.store.mix.sortBy + ', lowest first', 'by share of ' + this.store.mix.sortBy + ', highest first'] : c.isNum ? ['smallest to largest', 'largest to smallest'] : (c.isDate || this.store.dates[c.key]) ? ['oldest to newest', 'newest to oldest'] : ['A to Z', 'Z to A'];
+      const words = c.chart && this.store.mix.trend ? (this.store.mix.sortBy === 'change' ? ['by change over the range, lowest first', 'by change over the range, highest first'] : ['by the latest period, smallest first', 'by the latest period, largest first'])
+        : c.chart ? ['by share of ' + this.store.mix.sortBy + ', lowest first', 'by share of ' + this.store.mix.sortBy + ', highest first'] : c.isNum ? ['smallest to largest', 'largest to smallest'] : (c.isDate || this.store.dates[c.key]) ? ['oldest to newest', 'newest to oldest'] : ['A to Z', 'Z to A'];
       const sorts = this.sortList();
       const inSort = sorts.some(s => s.key === c.key);
       const others = sorts.some(s => s.key !== c.key);
@@ -3934,7 +4111,7 @@
       const totals = Object.assign({}, this.view.totals);
       const st = this.store;
       const value = (sc, i) => {
-        if (sc.slice != null) { const v = st.mix.parts[i][sc.slice]; return { kind: 'num', v }; }
+        if (sc.slice != null) { const v = this.mixSliceVal(st.mix.parts[i], sc.slice); return v == null ? { kind: 'null' } : { kind: 'num', v }; }
         const c = this.colDef(sc.key);
         if (c.isNum) { const v = st.raw[c.key][i]; return v === v ? { kind: 'num', v } : { kind: 'null' }; }
         if (c.isDate) { const v = st.raw[c.key][i]; return v == null ? { kind: 'null' } : { kind: 'date', v, time: c.dataType === 'date-time' }; }
@@ -3992,7 +4169,7 @@
       cols.forEach((c, j) => { at.push(ecols.length); if (c.chart) { ecols.push(...this.mixSliceCols(c)); return; } ecols.push(c); for (const x of this.view.stk[j] || []) ecols.push(x); });
       // Totals and subtotals of the value columns are their rows' amounts.
       const sliceCols = ecols.filter(c => c.slice != null);
-      const withSlices = (t, rows) => { if (sliceCols.length) { const a = this.mixParts(rows); for (const c of sliceCols) t[c.key] = a[c.slice]; } return t; };
+      const withSlices = (t, rows) => { if (sliceCols.length) { const a = this.mixParts(rows); for (const c of sliceCols) t[c.key] = this.mixSliceVal(a, c.slice); } return t; };
       withSlices(totals, this.view.idx);
       for (const r of rows) if (r.type === 'group' && r.rows) withSlices(r.totals, r.rows);
       at.push(ecols.length);
