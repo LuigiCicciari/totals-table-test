@@ -76,7 +76,7 @@
       // split rows, with a chart column showing each row's mix of the split values.
       split: { field: '', measure: '', chart: 'pie', sortBy: '', scale: '' },
       // A trend column: a number by a date field, from all rows or those where a window field is True.
-      trend: { field: '', columns: [], window: '', chart: 'line', sortBy: '', scale: '' },
+      trend: { field: '', columns: [], window: '', chart: 'line', sortBy: '', scale: '', empty: '' },
       // Number columns count only rows where this field is True (or Current); other rows can still feed the trend.
       scope: '',
       // Chart colors: a palette in order, plus colors pinned to values.
@@ -116,6 +116,7 @@
     if (out.trend.chart !== 'cols') out.trend.chart = 'line';
     if (out.trend.scale !== 'shared') out.trend.scale = '';
     if (out.trend.sortBy !== 'change') out.trend.sortBy = '';
+    if (out.trend.empty !== 'zero') out.trend.empty = '';
     if (typeof out.scope !== 'string') out.scope = '';
     const cc = saved.chartColors && typeof saved.chartColors === 'object' ? saved.chartColors : {};
     const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -675,7 +676,7 @@
           const col = { key, name: (mcol.name ? mcol.name + ' trend' : tc.name), trendOf: measure, field: tc.key, fieldId: tc.fieldId, index: tc.index, isNum: true, chart: true, dataType: 'float',
             spec: byValue ? Object.assign({}, mcol.spec) : Object.assign({ cur: '', pct: true, dec: 0, group: false, scale: '', neg: 'minus' }, R.localeOf(mcol.spec), { curPost: false, curSp: '' }), excelFmt: byValue ? mcol.excelFmt : '0%' };
           const mx = { key, field: tc.key, name: tc.name, measure, values, parts, sortIdx: -1, sortBy: tr.sortBy === 'change' ? 'change' : '', rows: src.n,
-            width: W, trend: true, chart: tr.chart === 'cols' ? 'cols' : 'line', ratio, mult: ratio ? mt.multiplier || 1 : 1, scale: tr.scale === 'shared' ? 'shared' : '' };
+            width: W, trend: true, chart: tr.chart === 'cols' ? 'cols' : 'line', ratio, mult: ratio ? mt.multiplier || 1 : 1, scale: tr.scale === 'shared' ? 'shared' : '', zero: tr.empty === 'zero' };
           // One scale for all rows comes from the rows themselves; totals and subtotals keep their own.
           let lo = Infinity, hi = -Infinity;
           for (const a of parts) for (const v of this.trendSeries(a, mx)) if (v != null && v === v) { if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -796,7 +797,8 @@
       for (let k = 0; k < P; k++) {
         if (!a) { out[k] = null; continue; }
         // A denominator that adds up to almost nothing (credits cancelling charges) has no ratio, not a huge one.
-        if (mx.ratio) { const d = a[P + k]; out[k] = Math.abs(d) > 1e-9 ? a[k] / d * mx.mult : null; } else out[k] = a[k];
+        // With Show as 0, a ratio with no denominator is 0, as ZN() gives in Tableau.
+        if (mx.ratio) { const d = a[P + k]; out[k] = Math.abs(d) > 1e-9 ? a[k] / d * mx.mult : mx.zero ? 0 : null; } else out[k] = a[k];
         if (out[k] != null && !isFinite(out[k])) out[k] = null;
       }
       return out;
@@ -991,13 +993,15 @@
       else for (const v of s) if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; }
       const cols = mx.chart === 'cols';
       if (cols) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+      // Zero is marked only when the values really go both sides of it, not when a flat trend is padded around it.
+      const cross = lo < 0 && hi > 0;
       if (hi === lo) { hi += Math.abs(hi) || 1; lo -= Math.abs(lo) || 1; }
       const H = 20, pad = 2, P = s.length;
       const y = v => (pad + (hi - v) / (hi - lo) * (H - 2 * pad)).toFixed(2);
       // Trends have their own color, else the first chart color.
       const color = this.cfg.chartColors.trend || this.cfg.chartColors.colors[0] || MIX_PALETTE[0];
       let body = '';
-      if (lo < 0 && hi > 0) body += `<line x1="0" x2="100" y1="${y(0)}" y2="${y(0)}" stroke="#8c959f" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+      if (cross) body += `<line x1="0" x2="100" y1="${y(0)}" y2="${y(0)}" stroke="#8c959f" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
       if (cols) {
         const bw = 100 / P, y0 = +y(0);
         s.forEach((v, k) => {

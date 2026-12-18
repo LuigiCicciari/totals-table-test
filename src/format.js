@@ -195,8 +195,9 @@
     $('trendWindow').value = flags.some(c => c.key === tr.window) ? tr.window : '';
     $('trendSortBy').value = tr.sortBy === 'change' ? 'change' : '';
     $('trendScale').value = tr.scale === 'shared' ? 'shared' : '';
+    $('trendEmpty').value = tr.empty === 'zero' ? 'zero' : '';
     const on = !!$('trendField').value;
-    ['trendChart', 'trendWindow', 'trendSortBy', 'trendScale', 'trendLinesAdd', 'trendLinesOff'].forEach(id => { $(id).disabled = !on; });
+    ['trendChart', 'trendWindow', 'trendSortBy', 'trendScale', 'trendEmpty', 'trendLinesAdd', 'trendLinesOff'].forEach(id => { $(id).disabled = !on; });
     $('trendCols').querySelectorAll('input').forEach(x => { x.disabled = !on; });
     $('trendNote').textContent = on ? trendNotes($('trendField').value).join(' ') : (splitInfo && !(splitInfo.dateKeys || []).length ? 'No date field is on the sheet yet.' : '');
   }
@@ -280,7 +281,7 @@
     cfg.split = { field: $('splitField').value, chart: $('splitChart').value === 'bar' ? 'bar' : 'pie', measure: $('splitMeasure').value, sortBy: $('splitSortBy').value, scale: '' };
     cfg.scope = $('scopeField').value;
     cfg.trend = { field: $('trendField').value, columns: Array.from($('trendCols').querySelectorAll('input:checked')).map(x => x.value), window: $('trendWindow').value, chart: $('trendChart').value === 'cols' ? 'cols' : 'line',
-      sortBy: $('trendSortBy').value === 'change' ? 'change' : '', scale: $('trendScale').value === 'shared' ? 'shared' : '' };
+      sortBy: $('trendSortBy').value === 'change' ? 'change' : '', scale: $('trendScale').value === 'shared' ? 'shared' : '', empty: $('trendEmpty').value === 'zero' ? 'zero' : '' };
   }
 
   // ---------- chart colors ----------
@@ -1017,7 +1018,7 @@
       }
     });
     $('fmtRows').addEventListener('change', onFmtChange);
-    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy', 'scopeField', 'trendField', 'trendChart', 'trendCols', 'trendWindow', 'trendSortBy', 'trendScale'].forEach(id => $(id).addEventListener('change', () => {
+    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy', 'scopeField', 'trendField', 'trendChart', 'trendCols', 'trendWindow', 'trendSortBy', 'trendScale', 'trendEmpty'].forEach(id => $(id).addEventListener('change', () => {
       readSplit();
       // Switching back to the saved field brings back its saved share sort.
       if (id === 'splitField' && savedSort && savedSort.sortBy && savedSort.field === cfg.split.field) cfg.split.sortBy = savedSort.sortBy;

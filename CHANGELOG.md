@@ -13,6 +13,8 @@ All notable changes to Totals Table. Versions follow [Semantic Versioning](https
 - Trend color (Style → Chart colors): trends can have their own color; without one they use the first chart color.
 - A period with gaps on both sides gets a small dot, so it shows; a ratio period whose denominator adds up to zero is a gap.
 - Keyboard: moving to a cell with a trend line shows its periods, as hovering does.
+- Periods with no value (Trends): leave a gap, or Show as 0 as ZN() does, so every trend draws one line across its periods.
+- Zero is marked with a gray line only when a trend's values go both above and below it; a flat trend no longer gets one.
 - Format has a How to use Totals Table link at the top, which opens this guide.
 - Excel, CSV and copies get one column per period for a trend column. Trend lines under columns are left out of downloads and copies, which keep each column's own value.
 
