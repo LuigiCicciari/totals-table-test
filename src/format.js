@@ -237,6 +237,7 @@
     if (sums && !sums.length && !ratios.length) out.push('No number on the sheet totals as a Sum or a ratio, so there is nothing to show. Add one, such as SUM(Sales).');
     else if (ratios.length) out.push('A ratio\'s trend is worked out from its parts in each period; a period with no rows shows a gap.');
     if (cfg.scope && !cfg.trend.window) out.push('The trend uses every row on the sheet, including those the number columns leave out.');
+    if (!cfg.scope) out.push('For a trend over more dates than the numbers report, such as 6 weeks for a 1-week table, see "Trends with two date ranges" in the README.');
     return out;
   }
 
@@ -300,6 +301,9 @@
     const list = cc.colors.length ? cc.colors : MIX_PALETTE;
     $('ccChips').innerHTML = list.map(c => `<span class="ccchip" style="background:${c}" title="${c}"></span>`).join('');
     $('ccName').textContent = cc.colors.length ? (cc.name || 'Your colors') : 'Default colors';
+    $('ccTrend').value = cc.trend || list[0];
+    $('ccTrendReset').disabled = !cc.trend;
+    $('ccTrendNote').textContent = cc.trend ? 'Trends use their own color.' : 'Trends use the first chart color.';
     const vals = srcValues[cfg.split.field] || [];
     $('ccPinTable').hidden = !vals.length;
     if (!vals.length) { $('ccNote').textContent = cfg.split.field ? '' : 'Pick a field under Columns & totals → Split rows by to pin colors to its values.'; return; }
@@ -344,6 +348,8 @@
       setPalette(list, 'Pasted colors');
       $('ccNote').textContent = ('Using ' + list.length + (list.length === 1 ? ' color. ' : ' colors. ') + $('ccNote').textContent).trim();
     });
+    $('ccTrend').addEventListener('change', e => { cfg.chartColors.trend = e.target.value.toLowerCase(); renderColors(); });
+    $('ccTrendReset').addEventListener('click', () => { cfg.chartColors.trend = ''; renderColors(); });
     $('ccPins').addEventListener('change', e => {
       const t = e.target, pins = cfg.chartColors.pins;
       if (t.type === 'color') pins[t.dataset.v] = t.value.toLowerCase();

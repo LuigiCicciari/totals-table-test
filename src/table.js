@@ -80,7 +80,7 @@
       // Number columns count only rows where this field is True (or Current); other rows can still feed the trend.
       scope: '',
       // Chart colors: a palette in order, plus colors pinned to values.
-      chartColors: { colors: [], name: '', pins: {} },
+      chartColors: { colors: [], name: '', pins: {}, trend: '' },
       // Whole-table look. The defaults are the original design, so nothing changes until an author sets something.
       style: { size: 'normal', density: 'normal', rowPx: 48, text: '#1f2328', headBg: '#f6f8fa', headText: '#1f2328', headBold: true, headWrap: false, lines: 'both', banding: true, totBg: '#fbfbfc', totBold: true, subBg: '#f3f5f8', subBold: true, neg: '', accent: '#1f6feb' },
       layout: { order: [], hidden: [], widths: {}, labels: {}, freeze: 'auto', sort: null, groupBy: null, pct: [], calc: [], cfOff: [], hideGroups: false, topN: null, weights: {}, collapseLevels: [] }
@@ -119,7 +119,7 @@
     if (typeof out.scope !== 'string') out.scope = '';
     const cc = saved.chartColors && typeof saved.chartColors === 'object' ? saved.chartColors : {};
     const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
-    out.chartColors = { colors: Array.isArray(cc.colors) ? cc.colors.filter(hex).slice(0, 40) : [], name: typeof cc.name === 'string' ? cc.name.slice(0, 80) : '', pins: Object.create(null) };
+    out.chartColors = { colors: Array.isArray(cc.colors) ? cc.colors.filter(hex).slice(0, 40) : [], name: typeof cc.name === 'string' ? cc.name.slice(0, 80) : '', pins: Object.create(null), trend: hex(cc.trend) ? cc.trend : '' };
     if (cc.pins && typeof cc.pins === 'object') for (const k of Object.keys(cc.pins).slice(0, 200)) if (hex(cc.pins[k])) out.chartColors.pins[k] = cc.pins[k];
     out.lastRows = pick(defaults().lastRows, saved.lastRows);
     for (const k of ['showFilters', 'showSearch', 'showTooltips', 'allowViewerLayout', 'viewerWeights', 'autoHideNone', 'filterMode']) { const def = defaults()[k]; if (typeof out[k] !== typeof def) out[k] = def; }
@@ -795,7 +795,8 @@
       const P = mx.values.length, out = new Array(P);
       for (let k = 0; k < P; k++) {
         if (!a) { out[k] = null; continue; }
-        if (mx.ratio) { const d = a[P + k]; out[k] = d ? a[k] / d * mx.mult : null; } else out[k] = a[k];
+        // A denominator that adds up to almost nothing (credits cancelling charges) has no ratio, not a huge one.
+        if (mx.ratio) { const d = a[P + k]; out[k] = Math.abs(d) > 1e-9 ? a[k] / d * mx.mult : null; } else out[k] = a[k];
         if (out[k] != null && !isFinite(out[k])) out[k] = null;
       }
       return out;
@@ -993,7 +994,8 @@
       if (hi === lo) { hi += Math.abs(hi) || 1; lo -= Math.abs(lo) || 1; }
       const H = 20, pad = 2, P = s.length;
       const y = v => (pad + (hi - v) / (hi - lo) * (H - 2 * pad)).toFixed(2);
-      const color = (this.cfg.chartColors.colors[0]) || MIX_PALETTE[0];
+      // Trends have their own color, else the first chart color.
+      const color = this.cfg.chartColors.trend || this.cfg.chartColors.colors[0] || MIX_PALETTE[0];
       let body = '';
       if (lo < 0 && hi > 0) body += `<line x1="0" x2="100" y1="${y(0)}" y2="${y(0)}" stroke="#8c959f" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
       if (cols) {
@@ -1008,6 +1010,9 @@
         let d = '', open = false;
         s.forEach((v, k) => { if (v == null) { open = false; return; } d += (open ? 'L' : 'M') + x(k) + ' ' + y(v); open = true; });
         body += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${big ? 2 : 1.5}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+        // A period with gaps on both sides has no line to sit on, so it gets a small dot.
+        const lone = s.map((v, k) => v != null && k !== t.last && (k === 0 || s[k - 1] == null) && (k === P - 1 || s[k + 1] == null) ? 'M' + x(k) + ' ' + y(v) + 'h0' : '').join('');
+        if (lone) body += `<path d="${lone}" stroke="${color}" stroke-width="${big ? 5 : 3.5}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
         body += `<path d="M${x(t.last)} ${y(s[t.last])}h0" stroke="${color}" stroke-width="${big ? 7 : 5}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
       }
       return `<svg class="tp-mixc trend" viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(this.trendLabel(a))}">${body}</svg>`;
@@ -3121,7 +3126,10 @@
       this.activeEl = el;
       sc.setAttribute('aria-activedescendant', id);
       sc.classList.add('has-ad');
+      const tl = this.kbMode && el.querySelector('.tp-ln.tl[data-mk]'), tk = tl && this.store.mixes && this.store.mixes[tl.dataset.mk] ? tl.dataset.mk : null;
       if (this.store.mix && this.kbMode && document.activeElement === sc && this.view.cols[this.kc.c].chart && (el.classList.contains('mix') || el.classList.contains('tp-h'))) this.onMix(this.view.cols[this.kc.c], () => this.mixTipShow(el, null));
+      // A cell with a trend line under its value shows that trend's periods, as hovering the line does.
+      else if (tk && document.activeElement === sc) this.onMix({ mixKey: tk }, () => this.mixTipShow(el, null));
       else if (this.kbMode) this.mixTipHide();
     }
 

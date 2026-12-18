@@ -10,6 +10,10 @@ All notable changes to Totals Table. Versions follow [Semantic Versioning](https
 - Rows the numbers count (Format → Columns & totals): a trend often needs more dates than the table reports, such as 6 weeks of trend for a 1-week selection. Keep the extra dates on the sheet, mark the reported rows with a True/False or Current field on Detail, and pick it here: number columns, totals and the split's chart count only those rows, while trends use all rows, or only those where a second field (Trend rows) is True. A period partly inside the reported range keeps all of its rows in the trend.
 - Each row is on its own scale, so its shape shows; Scale → One scale for all rows compares sizes instead.
 - Hover a trend, or move to it with the keyboard, for a larger chart with each period's value, the change over the range and the highest and lowest; screen readers hear the same. The trend column sorts by the latest period or by the change over the range.
+- Trend color (Style → Chart colors): trends can have their own color; without one they use the first chart color.
+- A period with gaps on both sides gets a small dot, so it shows; a ratio period whose denominator adds up to zero is a gap.
+- Keyboard: moving to a cell with a trend line shows its periods, as hovering does.
+- Format has a How to use Totals Table link at the top, which opens this guide.
 - Excel, CSV and copies get one column per period for a trend column. Trend lines under columns are left out of downloads and copies, which keep each column's own value.
 
 ## 1.9.1 (2026-12-16)
