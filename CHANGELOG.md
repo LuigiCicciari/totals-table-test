@@ -2,13 +2,14 @@
 
 All notable changes to Totals Table. Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, where a patch fixes bugs, a minor version adds features without breaking anything, and a major version changes something existing (read its notes before updating). The version in use shows when hovering the info icon in the table's toolbar.
 
-## 1.10.0 (2026-12-16)
+## 1.10.0 (2026-12-18)
 
 **Added**
-- Trends in Split rows by: split by a date field, such as MONTH(Order Date), and Chart offers Trend line or Trend columns, a small chart of each row's number over the periods, in date order. The totals row and subtotal rows show their own trend.
+- Trend column (Format → Columns & totals → Trend column): put a date field, such as MONTH(Order Date), on the sheet and pick it here. A column shows a small line or column chart of each row's number over the periods, in date order, next to any Split rows by chart. The totals row and subtotal rows show their own trend.
 - A trend can show a sum, such as Sales, or a ratio, such as Profit Ratio, worked out in each period from its parts. A period with no rows counts as 0 for a sum and shows a gap for a ratio.
-- Each row is on its own scale, so its shape shows; Format → Scale → One scale for all rows compares sizes instead.
-- Hover a trend, or move to it with the keyboard, for a larger chart with each period's value, the change over the range and the highest and lowest; screen readers hear the same. The chart column sorts by the latest period or by the change over the range.
+- Rows the numbers count (Format → Columns & totals): a trend often needs more dates than the table reports, such as 6 weeks of trend for a 1-week selection. Keep the extra dates on the sheet, mark the reported rows with a True/False or Current field on Detail, and pick it here: number columns, totals and the split's chart count only those rows, while the trend uses all rows, or only those where a second field (Trend rows) is True. A period partly inside the reported range keeps all of its rows in the trend.
+- Each row is on its own scale, so its shape shows; Scale → One scale for all rows compares sizes instead.
+- Hover a trend, or move to it with the keyboard, for a larger chart with each period's value, the change over the range and the highest and lowest; screen readers hear the same. The trend column sorts by the latest period or by the change over the range.
 - Excel, CSV and copies get one column per period.
 
 ## 1.9.1 (2026-12-16)

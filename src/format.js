@@ -141,58 +141,75 @@
     const text = cols.filter(c => !c.isNum);
     $('splitField').innerHTML = '<option value="">None</option>' + text.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
     $('splitField').value = text.some(c => c.key === sp.field) ? sp.field : '';
-    const isDate = isDateField($('splitField').value);
-    // Trends need a date field; the pie and the 100% bar work with any field.
-    ['line', 'cols'].forEach(v => { const o = $('splitChart').querySelector(`option[value="${v}"]`); o.hidden = o.disabled = !isDate; });
-    const trend = isDate && (sp.chart === 'line' || sp.chart === 'cols');
-    $('splitChart').value = trend || sp.chart === 'bar' ? sp.chart : 'pie';
-    $('splitMeasureLbl').textContent = trend ? 'Show this number (a sum or a ratio)' : 'Split this number (one that adds up)';
-    $('splitSortLbl').textContent = trend ? 'Sort by' : 'Sort by share of';
-    $('splitScaleBox').hidden = !trend;
-    $('splitScale').value = sp.scale === 'shared' ? 'shared' : '';
+    $('splitChart').value = sp.chart === 'bar' ? 'bar' : 'pie';
     const nums = cols.filter(c => c.isNum);
-    $('splitMeasure').innerHTML = `<option value="">${trend ? 'First sum or ratio column' : 'First column that adds up'}</option>` + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
+    $('splitMeasure').innerHTML = '<option value="">First column that adds up</option>' + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
     $('splitMeasure').value = nums.some(c => c.key === sp.measure) ? sp.measure : '';
-    const vals = trend ? [] : srcValues[$('splitField').value] || [];
-    if (trend) {
-      $('splitSortBy').innerHTML = '<option value="">The latest period</option><option value="change">The change over the range</option>';
-      $('splitSortBy').value = sp.sortBy === 'change' ? 'change' : '';
-      const on = !!$('splitField').value;
-      ['splitChart', 'splitMeasure', 'splitSortBy', 'splitScale'].forEach(id => { $(id).disabled = !on; });
-      $('splitNote').textContent = trendNotes($('splitField').value).join(' ');
-      return;
-    }
+    const vals = srcValues[$('splitField').value] || [];
     // A saved choice the list can't show (past 60 values, or gone from the data for now) stays, so Save doesn't drop it.
     const keep = savedSort && savedSort.sortBy && savedSort.field === $('splitField').value && !vals.includes(savedSort.sortBy) ? savedSort.sortBy : null;
     $('splitSortBy').innerHTML = '<option value="">The largest value overall</option>' + vals.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + (keep ? `<option value="${esc(keep)}">${esc(keep)} (saved)</option>` : '');
     $('splitSortBy').value = vals.includes(sp.sortBy) || (keep && sp.sortBy === keep) ? sp.sortBy : '';
     const on = !!$('splitField').value;
-    ['splitChart', 'splitMeasure', 'splitSortBy', 'splitScale'].forEach(id => { $(id).disabled = !on; });
+    ['splitChart', 'splitMeasure', 'splitSortBy'].forEach(id => { $(id).disabled = !on; });
     $('splitNote').textContent = on ? splitNotes($('splitField').value, vals).join(' ') : '';
+    renderScope();
+    renderTrend();
   }
 
   function isDateField(key) {
     return !!key && !!splitInfo && Array.isArray(splitInfo.dateKeys) && splitInfo.dateKeys.includes(key);
   }
 
-  function rowsNote(field, name, out) {
-    const n = splitInfo && splitInfo.counts && splitInfo.counts[field];
-    if (n != null) out.push('Splitting by ' + name + ' combines ' + splitInfo.source.toLocaleString() + ' source rows into ' + n.toLocaleString() + ' table rows, before any table filters.');
-    else if (splitInfo && splitInfo.complete) out.push('Save to see how many table rows splitting by ' + name + ' leaves.');
+  const nameOf = k => (cols.find(c => c.key === k) || {}).name || k;
+
+  // Fields that can mark rows: text fields with at most three values (True/False, Current/blank), other than the split
+  // field. A saved choice stays listed.
+  function flagFields() {
+    const on = (splitInfo && splitInfo.onCounts) || null;
+    return cols.filter(c => !c.isNum && !isDateField(c.key) && c.key !== cfg.split.field && (!on || c.key in on || c.key === cfg.scope || c.key === cfg.trend.window));
   }
 
-  // What a trend does to the rows, whether it has a number to show, and whether it has too many periods to read.
+  function renderScope() {
+    const flags = flagFields();
+    $('scopeField').innerHTML = '<option value="">All rows on the sheet</option>' + flags.map(c => `<option value="${esc(c.key)}">Only rows where ${esc(c.name)} is True or Current</option>`).join('');
+    $('scopeField').value = flags.some(c => c.key === cfg.scope) ? cfg.scope : '';
+    const on = !!$('scopeField').value;
+    const n = on && splitInfo && splitInfo.onCounts ? splitInfo.onCounts[cfg.scope] : null;
+    $('scopeNote').textContent = !on ? '' : (n != null ? n.toLocaleString() + ' of ' + splitInfo.source.toLocaleString() + ' sheet rows are True or Current. ' : '') +
+      (n === 0 ? 'None are, so the table is empty; check the field\'s values.' : 'Other text fields on the sheet still make rows of their own; a True/False field that isn\'t used here or as the trend rows splits each row in two.');
+  }
+
+  function renderTrend() {
+    const tr = cfg.trend;
+    const dates = cols.filter(c => !c.isNum && isDateField(c.key) && c.key !== cfg.split.field);
+    $('trendField').innerHTML = '<option value="">None</option>' + dates.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
+    $('trendField').value = dates.some(c => c.key === tr.field) ? tr.field : '';
+    $('trendChart').value = tr.chart === 'cols' ? 'cols' : 'line';
+    const nums = cols.filter(c => c.isNum);
+    $('trendMeasure').innerHTML = '<option value="">First sum or ratio column</option>' + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
+    $('trendMeasure').value = nums.some(c => c.key === tr.measure) ? tr.measure : '';
+    const flags = flagFields().filter(c => c.key !== cfg.scope);
+    $('trendWindow').innerHTML = '<option value="">All rows on the sheet</option>' + flags.map(c => `<option value="${esc(c.key)}">Rows where ${esc(c.name)} is True or Current</option>`).join('');
+    $('trendWindow').value = flags.some(c => c.key === tr.window) ? tr.window : '';
+    $('trendSortBy').value = tr.sortBy === 'change' ? 'change' : '';
+    $('trendScale').value = tr.scale === 'shared' ? 'shared' : '';
+    const on = !!$('trendField').value;
+    ['trendChart', 'trendMeasure', 'trendWindow', 'trendSortBy', 'trendScale'].forEach(id => { $(id).disabled = !on; });
+    $('trendNote').textContent = on ? trendNotes($('trendField').value).join(' ') : (splitInfo && !(splitInfo.dateKeys || []).length ? 'No date field is on the sheet yet.' : '');
+  }
+
+  // Whether a trend has a number to show, and whether it has too many periods to read.
   function trendNotes(field) {
     const out = [];
-    const name = (cols.find(c => c.key === field) || {}).name || field;
-    const nm = k => (cols.find(c => c.key === k) || {}).name || k;
-    rowsNote(field, name, out);
+    const m = cfg.trend.measure;
     const nv = (splitInfo && splitInfo.nValues && splitInfo.nValues[field]) || 0;
     if (nv > 60) out.push('This field has ' + nv.toLocaleString() + ' periods. The trend still draws, but columns get thin and the line busy; consider a coarser date level, such as months instead of weeks.');
     const sums = splitInfo ? splitInfo.sumKeys || [] : null, ratios = splitInfo ? splitInfo.ratioKeys || [] : [];
     if (sums && !sums.length && !ratios.length) out.push('No number on the sheet totals as a Sum or a ratio, so there is nothing to show. Add one, such as SUM(Sales).');
-    else if (sums && cfg.split.measure && !sums.includes(cfg.split.measure) && !ratios.includes(cfg.split.measure)) out.push(nm(cfg.split.measure) + " doesn't total as a Sum or a ratio, so the trend shows " + nm(sums[0] || ratios[0]) + ' instead.');
-    else if (ratios.includes(cfg.split.measure)) out.push('Each period\'s ' + nm(cfg.split.measure) + ' is worked out from its parts; a period with no rows shows a gap.');
+    else if (sums && m && !sums.includes(m) && !ratios.includes(m)) out.push(nameOf(m) + " doesn't total as a Sum or a ratio, so the trend shows " + nameOf(sums[0] || ratios[0]) + ' instead.');
+    else if (ratios.includes(m)) out.push('Each period\'s ' + nameOf(m) + ' is worked out from its parts; a period with no rows shows a gap.');
+    if (cfg.scope && !cfg.trend.window) out.push('The trend uses every row on the sheet, including those the number columns leave out.');
     return out;
   }
 
@@ -232,8 +249,10 @@
 
   function readSplit() {
     if (!splitShown) return;
-    const chart = ['bar', 'line', 'cols'].includes($('splitChart').value) ? $('splitChart').value : 'pie';
-    cfg.split = { field: $('splitField').value, chart, measure: $('splitMeasure').value, sortBy: $('splitSortBy').value, scale: $('splitScale').value === 'shared' ? 'shared' : '' };
+    cfg.split = { field: $('splitField').value, chart: $('splitChart').value === 'bar' ? 'bar' : 'pie', measure: $('splitMeasure').value, sortBy: $('splitSortBy').value, scale: '' };
+    cfg.scope = $('scopeField').value;
+    cfg.trend = { field: $('trendField').value, measure: $('trendMeasure').value, window: $('trendWindow').value, chart: $('trendChart').value === 'cols' ? 'cols' : 'line',
+      sortBy: $('trendSortBy').value === 'change' ? 'change' : '', scale: $('trendScale').value === 'shared' ? 'shared' : '' };
   }
 
   // ---------- chart colors ----------
@@ -963,20 +982,12 @@
       }
     });
     $('fmtRows').addEventListener('change', onFmtChange);
-    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy', 'splitScale'].forEach(id => $(id).addEventListener('change', () => {
-      const wasTrend = cfg.split.chart === 'line' || cfg.split.chart === 'cols';
+    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy', 'scopeField', 'trendField', 'trendChart', 'trendMeasure', 'trendWindow', 'trendSortBy', 'trendScale'].forEach(id => $(id).addEventListener('change', () => {
       readSplit();
-      // Picking a date field starts it as a trend line; leaving one goes back to a pie. Switching between a trend and a
-      // pie starts the sort over, since the two sort differently.
-      if (id === 'splitField') {
-        const d = isDateField(cfg.split.field);
-        if (d && !wasTrend && cfg.split.chart === 'pie') cfg.split.chart = 'line';
-        if (!d && (cfg.split.chart === 'line' || cfg.split.chart === 'cols')) cfg.split.chart = 'pie';
-      }
-      const isTrend = cfg.split.chart === 'line' || cfg.split.chart === 'cols';
-      if (isTrend !== wasTrend) cfg.split.sortBy = isTrend ? '' : cfg.split.sortBy === 'change' ? '' : cfg.split.sortBy;
       // Switching back to the saved field brings back its saved share sort.
       if (id === 'splitField' && savedSort && savedSort.sortBy && savedSort.field === cfg.split.field) cfg.split.sortBy = savedSort.sortBy;
+      // A field marks rows for one job at a time.
+      if (id === 'scopeField' && cfg.trend.window === cfg.scope) cfg.trend.window = '';
       renderSplit();
     }));
     wireColors();
