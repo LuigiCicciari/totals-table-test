@@ -186,29 +186,56 @@
     $('trendField').innerHTML = '<option value="">None</option>' + dates.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
     $('trendField').value = dates.some(c => c.key === tr.field) ? tr.field : '';
     $('trendChart').value = tr.chart === 'cols' ? 'cols' : 'line';
-    const nums = cols.filter(c => c.isNum);
-    $('trendMeasure').innerHTML = '<option value="">First sum or ratio column</option>' + nums.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
-    $('trendMeasure').value = nums.some(c => c.key === tr.measure) ? tr.measure : '';
+    const nums = trendFits();
+    // A trend column saved without a number shows the first one.
+    const picked = new Set(tr.columns.map(k => k || (nums[0] || {}).key));
+    $('trendCols').innerHTML = nums.length ? nums.map(c => `<label><input type="checkbox" value="${esc(c.key)}"${picked.has(c.key) ? ' checked' : ''}> ${esc(c.name)}</label>`).join('') : '<span class="muted small">No number on the sheet totals as a Sum or a ratio.</span>';
     const flags = flagFields().filter(c => c.key !== cfg.scope);
     $('trendWindow').innerHTML = '<option value="">All rows on the sheet</option>' + flags.map(c => `<option value="${esc(c.key)}">Rows where ${esc(c.name)} is True or Current</option>`).join('');
     $('trendWindow').value = flags.some(c => c.key === tr.window) ? tr.window : '';
     $('trendSortBy').value = tr.sortBy === 'change' ? 'change' : '';
     $('trendScale').value = tr.scale === 'shared' ? 'shared' : '';
     const on = !!$('trendField').value;
-    ['trendChart', 'trendMeasure', 'trendWindow', 'trendSortBy', 'trendScale'].forEach(id => { $(id).disabled = !on; });
+    ['trendChart', 'trendWindow', 'trendSortBy', 'trendScale', 'trendLinesAdd', 'trendLinesOff'].forEach(id => { $(id).disabled = !on; });
+    $('trendCols').querySelectorAll('input').forEach(x => { x.disabled = !on; });
     $('trendNote').textContent = on ? trendNotes($('trendField').value).join(' ') : (splitInfo && !(splitInfo.dateKeys || []).length ? 'No date field is on the sheet yet.' : '');
+  }
+
+  // Numbers a trend can show: those that total as a Sum or a ratio.
+  function trendFits() {
+    const ok = splitInfo ? (splitInfo.sumKeys || []).concat(splitInfo.ratioKeys || []) : null;
+    return cols.filter(c => c.isNum && (!ok || ok.includes(c.key)));
+  }
+
+  // Trend lines under columns: added under every sum or ratio column with a free line, or all removed.
+  function trendLines(add) {
+    let n = 0;
+    const skipped = [];
+    for (const c of trendFits()) {
+      const key = '__tline:' + c.key;
+      const t = cfg.columnTypes[c.key] || { lines: [] };
+      const have = t.lines.map(l => l.field);
+      if (!add) { if (have.includes(key)) { setLines(c, have.filter(f => f !== key), t.header); n++; } continue; }
+      if (have.includes(key) || hostOf(c.key)) continue;
+      if (have.length >= 2) { skipped.push(c.name); continue; }
+      setLines(c, have.concat(key), t.header);
+      n++;
+    }
+    const most = Math.max(1, ...Object.values(cfg.columnTypes).map(t => t.lines.length + 1));
+    renderColumns();
+    // Said after the columns redraw, which rewrites the trend notes.
+    $('trendNote').textContent = (add ? (n ? 'Added a trend line under ' + n + (n === 1 ? ' column. ' : ' columns. ') + ensureHeight(most) : 'Nothing added.') + (skipped.length ? ' Skipped ' + skipped.join(', ') + ', which already ' + (skipped.length === 1 ? 'has' : 'have') + ' two lines.' : '')
+      : n ? 'Removed ' + n + (n === 1 ? ' trend line.' : ' trend lines.') : 'No trend lines to remove.');
   }
 
   // Whether a trend has a number to show, and whether it has too many periods to read.
   function trendNotes(field) {
     const out = [];
-    const m = cfg.trend.measure;
     const nv = (splitInfo && splitInfo.nValues && splitInfo.nValues[field]) || 0;
     if (nv > 60) out.push('This field has ' + nv.toLocaleString() + ' periods. The trend still draws, but columns get thin and the line busy; consider a coarser date level, such as months instead of weeks.');
     const sums = splitInfo ? splitInfo.sumKeys || [] : null, ratios = splitInfo ? splitInfo.ratioKeys || [] : [];
     if (sums && !sums.length && !ratios.length) out.push('No number on the sheet totals as a Sum or a ratio, so there is nothing to show. Add one, such as SUM(Sales).');
-    else if (sums && m && !sums.includes(m) && !ratios.includes(m)) out.push(nameOf(m) + " doesn't total as a Sum or a ratio, so the trend shows " + nameOf(sums[0] || ratios[0]) + ' instead.');
-    else if (ratios.includes(m)) out.push('Each period\'s ' + nameOf(m) + ' is worked out from its parts; a period with no rows shows a gap.');
+    else if (ratios.length) out.push('A ratio\'s trend is worked out from its parts in each period; a period with no rows shows a gap.');
     if (cfg.scope && !cfg.trend.window) out.push('The trend uses every row on the sheet, including those the number columns leave out.');
     return out;
   }
@@ -251,7 +278,7 @@
     if (!splitShown) return;
     cfg.split = { field: $('splitField').value, chart: $('splitChart').value === 'bar' ? 'bar' : 'pie', measure: $('splitMeasure').value, sortBy: $('splitSortBy').value, scale: '' };
     cfg.scope = $('scopeField').value;
-    cfg.trend = { field: $('trendField').value, measure: $('trendMeasure').value, window: $('trendWindow').value, chart: $('trendChart').value === 'cols' ? 'cols' : 'line',
+    cfg.trend = { field: $('trendField').value, columns: Array.from($('trendCols').querySelectorAll('input:checked')).map(x => x.value), window: $('trendWindow').value, chart: $('trendChart').value === 'cols' ? 'cols' : 'line',
       sortBy: $('trendSortBy').value === 'change' ? 'change' : '', scale: $('trendScale').value === 'shared' ? 'shared' : '' };
   }
 
@@ -378,6 +405,7 @@
     // Suggestions first: the column's own shares, then the parts of its ratio total.
     // Shares only mean something for a column whose total is a sum, not a ratio or an average.
     const sug = addsUp(c) ? [['__pct:' + c.key, '% of total'], ['__pgrp:' + c.key, '% of group']] : [];
+    if (cfg.trend.field && trendFits().includes(c)) sug.push(['__tline:' + c.key, 'Trend by ' + nameOf(cfg.trend.field)]);
     // A ratio part that isn't on the sheet is listed, greyed out, with what to do about it.
     const missing = [];
     for (const p of ratioInfo(c) || []) {
@@ -432,12 +460,13 @@
   // A column has lines of its own only while at least one of them can show; lines whose fields left the sheet don't count.
   function hasLines(key) {
     const t = cfg.columnTypes[key];
-    return !!t && cols.some(x => x.key === key) && t.lines.some(l => cols.some(x => x.key === l.field) || l.field === '__pct:' + key || l.field === '__pgrp:' + key);
+    return !!t && cols.some(x => x.key === key) && t.lines.some(l => cols.some(x => x.key === l.field) || l.field === '__pct:' + key || l.field === '__pgrp:' + key || l.field === '__tline:' + key);
   }
 
   function staleName(v) {
     if (v.startsWith('__pct:')) return '% of total (only for columns that add up)';
     if (v.startsWith('__pgrp:')) return '% of group (only for columns that add up)';
+    if (v.startsWith('__tline:')) return 'Trend (pick a date field under Trends)';
     return R.normName(v) + ' (not on the sheet)';
   }
 
@@ -982,7 +1011,7 @@
       }
     });
     $('fmtRows').addEventListener('change', onFmtChange);
-    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy', 'scopeField', 'trendField', 'trendChart', 'trendMeasure', 'trendWindow', 'trendSortBy', 'trendScale'].forEach(id => $(id).addEventListener('change', () => {
+    ['splitField', 'splitChart', 'splitMeasure', 'splitSortBy', 'scopeField', 'trendField', 'trendChart', 'trendCols', 'trendWindow', 'trendSortBy', 'trendScale'].forEach(id => $(id).addEventListener('change', () => {
       readSplit();
       // Switching back to the saved field brings back its saved share sort.
       if (id === 'splitField' && savedSort && savedSort.sortBy && savedSort.field === cfg.split.field) cfg.split.sortBy = savedSort.sortBy;
@@ -990,6 +1019,8 @@
       if (id === 'scopeField' && cfg.trend.window === cfg.scope) cfg.trend.window = '';
       renderSplit();
     }));
+    $('trendLinesAdd').addEventListener('click', () => trendLines(true));
+    $('trendLinesOff').addEventListener('click', () => trendLines(false));
     wireColors();
     $('partsBtn').addEventListener('click', partsAsk);
     ['showFilters', 'allowViewerLayout'].forEach(id => $(id).addEventListener('change', dimDependents));

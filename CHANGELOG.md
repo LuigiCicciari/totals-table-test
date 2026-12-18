@@ -5,12 +5,12 @@ All notable changes to Totals Table. Versions follow [Semantic Versioning](https
 ## 1.10.0 (2026-12-18)
 
 **Added**
-- Trend column (Format → Columns & totals → Trend column): put a date field, such as MONTH(Order Date), on the sheet and pick it here. A column shows a small line or column chart of each row's number over the periods, in date order, next to any Split rows by chart. The totals row and subtotal rows show their own trend.
+- Trends (Format → Columns & totals → Trends): put a date field, such as MONTH(Order Date), on the sheet and pick it here. Then show trends as columns of their own, one per number you tick, and as a line under number columns (pick Trend as a Second or Third line, or add it under every sum or ratio column at once). Each trend runs in date order, and the totals row and subtotal rows show their own. Trend columns sit next to any Split rows by chart and can be renamed from their menu.
 - A trend can show a sum, such as Sales, or a ratio, such as Profit Ratio, worked out in each period from its parts. A period with no rows counts as 0 for a sum and shows a gap for a ratio.
-- Rows the numbers count (Format → Columns & totals): a trend often needs more dates than the table reports, such as 6 weeks of trend for a 1-week selection. Keep the extra dates on the sheet, mark the reported rows with a True/False or Current field on Detail, and pick it here: number columns, totals and the split's chart count only those rows, while the trend uses all rows, or only those where a second field (Trend rows) is True. A period partly inside the reported range keeps all of its rows in the trend.
+- Rows the numbers count (Format → Columns & totals): a trend often needs more dates than the table reports, such as 6 weeks of trend for a 1-week selection. Keep the extra dates on the sheet, mark the reported rows with a True/False or Current field on Detail, and pick it here: number columns, totals and the split's chart count only those rows, while trends use all rows, or only those where a second field (Trend rows) is True. A period partly inside the reported range keeps all of its rows in the trend.
 - Each row is on its own scale, so its shape shows; Scale → One scale for all rows compares sizes instead.
 - Hover a trend, or move to it with the keyboard, for a larger chart with each period's value, the change over the range and the highest and lowest; screen readers hear the same. The trend column sorts by the latest period or by the change over the range.
-- Excel, CSV and copies get one column per period.
+- Excel, CSV and copies get one column per period for a trend column. Trend lines under columns are left out of downloads and copies, which keep each column's own value.
 
 ## 1.9.1 (2026-12-16)
 

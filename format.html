@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Totals Table: Format</title>
-  <link rel="stylesheet" href="css/format.css?v=202612181200">
+  <link rel="stylesheet" href="css/format.css?v=202612181800">
 </head>
 <body>
   <header>
@@ -98,16 +98,18 @@
         <p class="muted small" id="scopeNote" role="status"></p>
       </fieldset>
       <fieldset id="trendBox">
-        <legend>Trend column</legend>
-        <p class="muted small">Put a date field, such as MONTH(Order Date) or a Week of field, on Detail and pick it here: a column shows each row's trend over those dates, next to any split chart. Sums add up per period; ratios are worked out from their parts. Hover a trend for its periods.</p>
+        <legend>Trends</legend>
+        <p class="muted small">Put a date field, such as MONTH(Order Date) or a Week of field, on Detail and pick it here. Then show trends as columns of their own, as a line under number columns, or both. Sums add up per period; ratios are worked out from their parts. Hover a trend for its periods.</p>
         <div class="splitgrid">
           <label class="field">Date field <select id="trendField"><option value="">None</option></select></label>
-          <label class="field">Chart <select id="trendChart"><option value="line">Line</option><option value="cols">Columns</option></select></label>
-          <label class="field">Show this number (a sum or a ratio) <select id="trendMeasure"></select></label>
           <label class="field">Trend rows <select id="trendWindow"><option value="">All rows on the sheet</option></select></label>
-          <label class="field">Sort by <select id="trendSortBy"><option value="">The latest period</option><option value="change">The change over the range</option></select></label>
+          <label class="field">Chart <select id="trendChart"><option value="line">Line</option><option value="cols">Columns</option></select></label>
           <label class="field">Scale <select id="trendScale"><option value="">Each row on its own scale</option><option value="shared">One scale for all rows</option></select></label>
+          <label class="field">Trend columns sort by <select id="trendSortBy"><option value="">The latest period</option><option value="change">The change over the range</option></select></label>
         </div>
+        <div class="field" role="group" aria-labelledby="trendColsLbl"><span id="trendColsLbl">Trend columns</span> <span class="muted small">Each adds a column; rename it from its menu.</span><div id="trendCols" class="chklist"></div></div>
+        <div class="field"><span>Trend lines under columns</span> <span class="muted small">Or pick Trend as a Second or Third line in the list below.</span>
+          <div><button type="button" id="trendLinesAdd" class="btn">Add under every sum or ratio column</button> <button type="button" id="trendLinesOff" class="btn">Remove all trend lines</button></div></div>
         <p class="muted small" id="trendNote" role="status"></p>
       </fieldset>
       <div class="fillparts">
@@ -251,10 +253,10 @@
   </footer>
 
   <script src="lib/tableau.extensions.1.latest.min.js"></script>
-  <script src="src/boot.js?v=202612181200"></script>
-  <script src="src/rules.js?v=202612181200"></script>
-  <script src="src/exporter.js?v=202612181200"></script>
-  <script src="src/table.js?v=202612181200"></script>
-  <script src="src/format.js?v=202612181200"></script>
+  <script src="src/boot.js?v=202612181800"></script>
+  <script src="src/rules.js?v=202612181800"></script>
+  <script src="src/exporter.js?v=202612181800"></script>
+  <script src="src/table.js?v=202612181800"></script>
+  <script src="src/format.js?v=202612181800"></script>
 </body>
 </html>
