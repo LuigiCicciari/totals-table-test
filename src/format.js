@@ -187,8 +187,9 @@
     $('trendField').value = dates.some(c => c.key === tr.field) ? tr.field : '';
     $('trendChart').value = tr.chart === 'cols' ? 'cols' : 'line';
     const nums = trendFits();
-    // A trend column saved without a number shows the first one.
-    const picked = new Set(tr.columns.map(k => k || (nums[0] || {}).key));
+    // A trend column saved without a number shows the one the table uses: the first Sum, else the first ratio.
+    const first = ((splitInfo && splitInfo.sumKeys) || [])[0] || (nums[0] || {}).key;
+    const picked = new Set(tr.columns.map(k => k || first));
     $('trendCols').innerHTML = nums.length ? nums.map(c => `<label><input type="checkbox" value="${esc(c.key)}"${picked.has(c.key) ? ' checked' : ''}> ${esc(c.name)}</label>`).join('') : '<span class="muted small">No number on the sheet totals as a Sum or a ratio.</span>';
     const flags = flagFields().filter(c => c.key !== cfg.scope);
     $('trendWindow').innerHTML = '<option value="">All rows on the sheet</option>' + flags.map(c => `<option value="${esc(c.key)}">Rows where ${esc(c.name)} is True or Current</option>`).join('');
@@ -236,9 +237,9 @@
     if (nv > 60) out.push('This field has ' + nv.toLocaleString() + ' periods. The trend still draws, but columns get thin and the line busy; consider a coarser date level, such as months instead of weeks.');
     const sums = splitInfo ? splitInfo.sumKeys || [] : null, ratios = splitInfo ? splitInfo.ratioKeys || [] : [];
     if (sums && !sums.length && !ratios.length) out.push('No number on the sheet totals as a Sum or a ratio, so there is nothing to show. Add one, such as SUM(Sales).');
-    else if (ratios.length) out.push('A ratio\'s trend is worked out from its parts in each period; a period with no rows shows a gap.');
+    else if (ratios.length) out.push('A ratio\'s trend is worked out from its parts in each period; ' + (cfg.trend.empty === 'zero' ? 'a period with no value shows as 0.' : 'a period with no value shows a gap.'));
     if (cfg.scope && !cfg.trend.window) out.push('The trend uses every row on the sheet, including those the number columns leave out.');
-    if (!cfg.scope) out.push('For a trend over more dates than the numbers report, such as 6 weeks for a 1-week table, see "Trends with two date ranges" in the README.');
+    if (!cfg.scope) out.push('For a trend over more dates than the numbers report, such as 6 weeks for a 1-week table, see "Trends with two date ranges" in How to use Totals Table, linked at the top.');
     return out;
   }
 
