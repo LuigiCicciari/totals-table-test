@@ -3207,7 +3207,9 @@
       const cur = () => this.filters[c.key] || {};
       const boxes = () => { const x = cur(), sp = this.dateSpan(x); return x.preset && sp ? [iso(sp[0]), iso(sp[1] - DAY)] : [x.from || '', x.to || '']; };
       const [a0, b0] = boxes();
-      const pre = Object.entries(DATE_PRESETS).map(([k, t]) => `<button type="button" data-dp="${k}" aria-pressed="${cur().preset === k}">${esc(t)}</button>`).join('') + '<button type="button" data-dp="">Any date</button>';
+      // Quick ranges count from today, so one that ends before the data starts, or starts after it ends, says so.
+      const none = k => { const sp = this.dateSpan({ preset: k }); return !(lo <= hi) || !sp || sp[0] > hi || sp[1] <= lo; };
+      const pre = Object.entries(DATE_PRESETS).map(([k, t]) => `<button type="button" data-dp="${k}" aria-pressed="${cur().preset === k}"${none(k) && cur().preset !== k ? ' disabled' : ''}>${esc(t)}${none(k) ? '<span class="tp-dnone"> · no data</span>' : ''}</button>`).join('') + '<button type="button" data-dp="">Any date</button>';
       const html = `<div class="tp-dfil" role="dialog" aria-label="${esc('Date range for ' + c.label)}">
         <div class="tp-dpre">${pre}</div>
         <div class="tp-dbox"><label>From <input type="date" data-dk="from" value="${esc(a0)}" min="${iso(lo)}" max="${iso(hi)}"></label><label>To <input type="date" data-dk="to" value="${esc(b0)}" min="${iso(lo)}" max="${iso(hi)}"></label></div>

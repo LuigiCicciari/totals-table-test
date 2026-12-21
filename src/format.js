@@ -29,6 +29,10 @@
       $(id).disabled = off;
       $(id).closest('label').classList.toggle('dim', off);
     }
+    // Date levels are for the filter row's date ranges.
+    const noRow = !$('showFilters').checked;
+    $('dateLevelBox').classList.toggle('dim', noRow);
+    $('dateLevels').querySelectorAll('select').forEach(x => { x.disabled = noRow; });
   }
 
   // One picker per date field on the sheet. Levels its dates don't fit can't be picked, unless already saved.
@@ -40,8 +44,9 @@
     $('dateLevels').innerHTML = keys.map((k, i) => {
       const d = info[k], set = (cfg.dateLevels || {})[k] || '';
       const opt = u => { const fits = u === 'exact' || d.fits.includes(u); return `<option value="${u}"${u === set ? ' selected' : ''}${fits || u === set ? '' : ' disabled'}>${LEVEL_TEXT[u]}${fits ? '' : ' (dates don\'t fit)'}</option>`; };
-      const warn = set && set !== 'exact' && !d.fits.includes(set) ? ` <span class="small lvlwarn">Its dates don't all fit ${LEVEL_TEXT[set].toLowerCase()}s, so they match exactly.</span>` : '';
-      return `<label class="field">${esc(nameOf(k))} <select data-k="${esc(k)}" id="dateLevel${i}"><option value="">Automatic (${d.auto ? LEVEL_TEXT[d.auto].toLowerCase() : 'exact dates'})</option>${['exact', 'week', 'month', 'quarter', 'year'].map(opt).join('')}</select>${warn}</label>`;
+      const warn = set && set !== 'exact' && !d.fits.includes(set) ? ` <span class="small lvlwarn">Its dates don't all fit ${LEVEL_TEXT[set].toLowerCase()}s right now, so they match exactly.</span>` : '';
+      const shown = (cols.find(c => c.key === k) || {}).shown;
+      return `<label class="field">${esc(nameOf(k) + (shown ? ' (now showing ' + shown + ')' : ''))} <select data-k="${esc(k)}" id="dateLevel${i}"><option value="">Automatic (${d.auto ? LEVEL_TEXT[d.auto].toLowerCase() : 'exact dates'})</option>${['exact', 'week', 'month', 'quarter', 'year'].map(opt).join('')}</select>${warn}</label>`;
     }).join('');
   }
 
@@ -50,6 +55,7 @@
     $('filterMode').value = cfg.filterMode;
     $('filterLists').checked = !!cfg.filterLists;
     renderDateLevels();
+    dimDependents();
     $('showSearch').checked = cfg.showSearch;
     $('showTooltips').checked = cfg.showTooltips;
     $('allowViewerLayout').checked = cfg.allowViewerLayout;

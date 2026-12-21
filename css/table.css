@@ -237,3 +237,4 @@ button, input, select { font: inherit; color: inherit; }
 .tp-ctip-n { color: #59636e; margin-top: 4px; }
 /* The color swatch in a chart's hover, not the toolbar's filter chips. */
 span.tp-chip { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.tp-dpre button:disabled { cursor: default; color: var(--tp-muted, #57606a); border-style: dashed; }
