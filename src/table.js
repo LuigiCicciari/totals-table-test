@@ -24,6 +24,7 @@
   const TREND_LINE = '__tline:';
   const CHG_LINE = '__tchg:';
   const DETAIL_ROWS = 50;
+  const DETAIL_W = 340;
   const SCOPE_ON = new Set(['true', 'yes', '1', 'current', 'selected', 'this period']);
   const FLAG_WORDS = new Set(Array.from(SCOPE_ON).concat(['false', 'no', '0', 'null', '', 'prior', 'previous', 'prior period', 'previous period', 'comparison']));
   const MIX_BLANK = '(blank)';
@@ -1008,7 +1009,7 @@
       return h;
     }
 
-    tipPlace(cell, at, h) {
+    tipPlace(cell, at, h, left) {
       let tip = this.mixTip;
       if (!tip) { tip = this.mixTip = document.createElement('div'); tip.className = 'tp-ctip'; tip.setAttribute('role', 'tooltip'); tip.setAttribute('aria-hidden', 'true'); this.el.appendChild(tip); }
       tip.innerHTML = h;
@@ -1016,7 +1017,7 @@
       const r = cell.getBoundingClientRect();
       const x = at ? at.x + 14 : r.right + 6, y = at ? at.y + 16 : r.top;
       const w = tip.offsetWidth, ht = tip.offsetHeight;
-      tip.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + 'px';
+      tip.style.left = Math.max(4, Math.min(left ? r.left - w - 8 : x, window.innerWidth - w - 4)) + 'px';
       tip.style.top = Math.max(4, y + ht > window.innerHeight - 4 ? (at ? at.y - ht - 8 : r.bottom - ht) : y) + 'px';
     }
 
@@ -2109,7 +2110,15 @@
       this.wireHead();
       this.wireBody();
       this.detailEl = q('.tp-detail');
-      this.detailEl.addEventListener('click', e => { if (e.target.closest('.tp-dx')) this.closeDetail(true); });
+      this.detailEl.addEventListener('click', e => {
+        if (e.target.closest('.tp-dx')) return this.closeDetail(true);
+        const w = e.target.closest('.tp-dmore') && this.detailEl.querySelector('.tp-dtw');
+        if (w) w.scrollLeft += Math.max(80, w.clientWidth - w.querySelector('th').offsetWidth);
+      });
+      // Scroll events don't bubble, so this listens on the way down.
+      this.detailEl.addEventListener('scroll', () => { this.mixTipHide(); this.detailCue(); }, { capture: true, passive: true });
+      for (const n of ['mouseover', 'focusin']) this.detailEl.addEventListener(n, e => this.detailTip(e.target.closest('[data-dtr]')));
+      for (const n of ['mouseleave', 'focusout']) this.detailEl.addEventListener(n, () => this.mixTipHide());
     }
 
     setStatus(msg, isError) {
@@ -2883,6 +2892,7 @@
         c.w = Math.max(MIN_W, w0 + ev.clientX - x0);
         this.grid.style.setProperty('--cols', this.template());
         this.grid.style.width = this.view.cols.reduce((s, x) => s + x.w, 0) + 'px';
+        this.sizeDetail();
       };
       const up = () => {
         window.removeEventListener('mousemove', move);
@@ -3130,6 +3140,8 @@
       this.detail = null;
       this.detailEl.hidden = true;
       this.detailEl.innerHTML = '';
+      this.detailW = 0;
+      this.mixTipHide();
       this.refresh();
       if (focus) this.scroller.focus({ preventScroll: true });
       this.say('Details closed');
@@ -3140,7 +3152,7 @@
     syncDetail() {
       const o = this.detail, st = this.store;
       if (!o || !st || this.viewStore !== st) return;
-      if (this.detailDrawn === st) return;
+      if (this.detailDrawn === st) return this.sizeDetail();
       if (!this.cfg.details.on) return this.closeDetail();
       const same = i => i < st.n && o.texts.every(([k, v]) => st.fmt[k] && st.fmt[k][i] === v);
       const idx = this.view.idx;
@@ -3154,13 +3166,48 @@
       const el = this.detailEl, top = el.scrollTop, html = this.detailHtml(at);
       // Left alone when nothing changed, so selected text and focus stay.
       if (html !== this.detailWas || !el.firstChild) {
-        const f = el.contains(document.activeElement) && (document.activeElement.closest('.tp-dtw') ? '.tp-dtw' : '.tp-dx');
+        const act = document.activeElement, tr = act && act.closest('[data-dtr]');
+        const f = el.contains(act) && (tr ? `[data-dtr="${CSS.escape(tr.dataset.dtr)}"]` : act.closest('.tp-dtw') ? '.tp-dtw' : '.tp-dx');
+        const w0 = el.querySelector('.tp-dtw'), sx = w0 ? w0.scrollLeft : 0, sy = w0 && !moved ? w0.scrollTop : 0;
+        this.mixTipHide();
         el.innerHTML = this.detailWas = html;
+        this.sizeDetail();
         el.scrollTop = top;
+        const w1 = el.querySelector('.tp-dtw');
+        if (w1) { w1.scrollLeft = sx; w1.scrollTop = sy; }
         const x = f && (el.querySelector(f) || el.querySelector('.tp-dx'));
         if (x) x.focus({ preventScroll: true });
       }
+      this.sizeDetail();
       if (moved) this.renderBody(true);
+    }
+
+    // The panel widens into space the table leaves empty, never over it, and doesn't shrink again from row to row.
+    sizeDetail() {
+      const el = this.detailEl, w = el.querySelector('.tp-dtw'), sc = this.scroller;
+      if (!this.detail) return;
+      el.style.setProperty('--tp-dh', Math.max(180, Math.round(el.clientHeight * 0.6)) + 'px');
+      const free = el.parentNode.clientWidth - (parseFloat(this.grid.style.width) || 0) - (sc.offsetWidth - sc.clientWidth);
+      if (w && w.scrollWidth > w.clientWidth) this.detailW = Math.max(this.detailW || 0, w.scrollWidth + el.offsetWidth - w.clientWidth);
+      el.style.setProperty('--tp-dw', Math.max(DETAIL_W, Math.min(free, this.detailW || 0)) + 'px');
+      this.detailCue();
+    }
+
+    // Says how many breakdown columns are out of sight to the right.
+    detailCue() {
+      const b = this.detailEl.querySelector('.tp-dmore'), w = this.detailEl.querySelector('.tp-dtw');
+      if (!b || !w) return;
+      const right = w.getBoundingClientRect().left + w.clientWidth;
+      const n = Array.from(w.querySelectorAll('thead .n')).filter(x => x.getBoundingClientRect().right > right + 1).length;
+      b.textContent = n ? n + ' more ' + (n === 1 ? 'column' : 'columns') + ' →' : '';
+      w.classList.toggle('more', n > 0);
+    }
+
+    // A trend line's periods, beside the panel.
+    detailTip(tr) {
+      const o = this.detail, mx = tr && o && this.store === o.st && (this.store.mixes || {})[tr.dataset.dtr];
+      if (!mx) return this.mixTipHide();
+      this.onMix({ mixKey: mx.key }, () => this.tipPlace(tr, null, this.trendTipHtml(mx.parts[o.at], false, true), true));
     }
 
     detailTitle(i) {
@@ -3206,7 +3253,7 @@
         if (lead && !(by.isDate || src.dates[by.key])) { const m = new Map(groups.map(g => [g, val(lead, g[1])])); const n = g => { const v = m.get(g); return v == null || v !== v ? -Infinity : v; }; groups.sort((a, b) => n(b) === n(a) ? 0 : n(b) - n(a)); }
         const cell = (c, g) => { const v = val(c, g); if (v == null || v !== v || !isFinite(v)) { if (g.length > 1 && (st.rollSpec.get(c.key) || {}).type === 'none') { blank = true; return '–'; } return ''; } return esc(R.formatNumber(v, c.spec)); };
         const own = c => { if (cant(c.key)) { blank = true; return '–'; } const v = st.fmt[c.key][i]; return v == null ? '' : esc(v); };
-        h += `<h3 class="tp-dh">By ${esc(this.labelFor(by))}</h3>`;
+        h += `<div class="tp-dhh"><h3 class="tp-dh">By ${esc(this.labelFor(by))}</h3><button type="button" class="tp-dmore" tabindex="-1" aria-hidden="true"></button></div>`;
         if (!nums.length) h += `<p class="tp-dn">${groups.slice(0, DETAIL_ROWS).map(g => esc(g[0])).join(', ')}</p>`;
         else h += `<div class="tp-dtw" tabindex="0" role="region" aria-label="By ${esc(this.labelFor(by))}"><table class="tp-dtab"><thead><tr><th scope="col">${esc(this.labelFor(by))}</th>${nums.map(c => `<th scope="col" class="n">${esc(this.labelFor(c))}</th>`).join('')}</tr></thead><tbody>` +
           groups.slice(0, DETAIL_ROWS).map(([t, g]) => `<tr><th scope="row" title="${esc(t)}">${esc(t)}</th>${nums.map(c => `<td class="n">${cell(c, g)}</td>`).join('')}</tr>`).join('') +
@@ -3215,14 +3262,24 @@
       }
       if (blank) h += '<p class="tp-dn">– means this number can\'t be combined from several sheet rows.' + (this.authoring ? ' For a ratio, set its Total to Ratio (A ÷ B) in Format.' : '') + '</p>';
 
-      // The row's charts, one per number, drawn as their tooltips are.
+      // The row's charts, one per number: pies as their tooltips are, trends on a line each with the periods on hover or focus.
       const seen = new Set();
+      let tl = '', per = '';
       for (const mx of Object.values(st.mixes || {})) {
         const id = (mx.trend ? 't:' : 'm:') + mx.measure, m = mx.measure && this.colDef(mx.measure);
         if (!m || seen.has(id) || this.ownHidden(m) || (mx.trend && (this.layout.hidden || []).includes(m.key))) continue;
         seen.add(id);
-        h += `<div class="tp-dcard">${this.onMix({ mixKey: mx.key }, () => mx.trend ? this.trendTipHtml(mx.parts[i], false, true) : this.mixTipHtml(mx.parts[i], false))}</div>`;
+        if (mx.trend) {
+          per = per || this.mixField(mx);
+          tl += this.onMix({ mixKey: mx.key }, () => {
+            const s = this.trendSeries(mx.parts[i]), t = this.trendStats(s), name = `<th scope="row">${esc(this.labelFor(m))}</th>`;
+            if (s.every(v => !v)) return `<tr>${name}<td class="none" colspan="3">No activity in these periods</td></tr>`;
+            const g = this.changeOf(mx.parts[i]);
+            return `<tr data-dtr="${esc(mx.key)}" tabindex="0" aria-label="${esc(this.trendLabel(mx.parts[i]))}">${name}<td class="ch">${this.trendSvg(mx.parts[i], true)}</td><td class="n">${esc(R.formatNumber(s[t.last], m.spec))}</td><td class="n">${g ? g.h : ''}</td></tr>`;
+          });
+        } else h += `<div class="tp-dcard">${this.onMix({ mixKey: mx.key }, () => this.mixTipHtml(mx.parts[i], false))}</div>`;
       }
+      if (tl) h += `<div class="tp-dcard"><h3 class="tp-dh">Trends by ${esc(per)}</h3><table class="tp-dtrs"><thead><tr><td></td><td></td><th scope="col" class="n">Latest</th><th scope="col" class="n">Change</th></tr></thead><tbody>${tl}</tbody></table></div>`;
       if (!f && !by && !seen.size) h += `<p class="tp-dn">${this.authoring ? 'Nothing to show yet. Pick fields under Format → Columns & totals → Row details.' : 'No more details for this row.'}</p>`;
       return h;
     }

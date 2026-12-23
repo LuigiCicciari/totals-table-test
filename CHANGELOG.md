@@ -5,7 +5,7 @@ All notable changes to Totals Table. Versions follow [Semantic Versioning](https
 ## 1.12.0 (2026-12-23)
 
 **Added**
-- Row details (Format → Columns & totals → Row details, off by default): a › button on each row opens a panel beside the table with extra fields, the row's numbers broken down by one field, and larger versions of its pie and trends. Also in the right-click menu, or Enter on a row. Fields picked for the panel leave the table.
+- Row details (Format → Columns & totals → Row details, off by default): a › button on each row opens a panel beside the table with extra fields, the row's numbers broken down by one field, a larger pie, and its trends on a line each. The panel widens into space the table leaves empty. Also in the right-click menu, or Enter on a row. Fields picked for the panel leave the table.
 - Change over a trend: an arrow and a percentage, such as ▲ 12%, beside each trend line or as a line of its own. Compare the first period or the one before with the latest, and choose for each number whether up or down is good.
 - A Clear all filters chip when two or more filters are on, counting the filter row and search.
 
