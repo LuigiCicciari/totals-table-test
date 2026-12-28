@@ -176,7 +176,7 @@
     if (!c.isNum && t.type === 'none') return '<span class="src">No total</span>';
     if (t.unset) return '<span class="unset">Not set</span><div class="prob">Totals Table can\'t tell how this column totals, so its total is blank until you choose. For a ratio, choose Ratio and its two fields.</div>';
     const named = cols.map(x => ({ key: x.key, name: pickName(x) }));
-    return esc(R.describeTotal(t, named)) + ' <span class="src">(' + esc(R.whyTotal(t, rulesDoc())) + ')</span>' + (t.problem || t.note ? '<div class="prob">' + esc(t.problem || t.note) + '</div>' : '');
+    return esc(R.describeTotal(t, named)) + '<span class="src">, ' + esc(R.whyTotal(t, rulesDoc())) + '</span>' + (t.problem || t.note ? '<div class="prob">' + esc(t.problem || t.note) + '</div>' : '');
   }
 
   // Number columns that share a name (SUM(Sales) and AVG(Sales) both show as Sales) are told apart by their field.

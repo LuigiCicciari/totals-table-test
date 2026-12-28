@@ -5,7 +5,7 @@ All notable changes to Totals Table. Versions follow [Semantic Versioning](https
 ## 1.14.0 (2026-12-28)
 
 **Added**
-- Undo: a button in the toolbar, and Ctrl+Z, steps back through up to 20 changes to the layout, such as moving, hiding, resizing or sorting columns, adding subtotals, switching saved layouts or Reset. For authors, and for viewers who can change the layout. Changes made in Format aren't included, and saving there starts Undo over.
+- Undo: a button in the toolbar, and Ctrl+Z, steps back through up to 20 changes to the layout, such as moving, hiding, resizing or sorting columns, adding subtotals, switching saved layouts or Reset. For authors, and for viewers who can change the layout. Changes made in Format aren't included, and saving there starts Undo over. Filters a change removed, such as by hiding a filtered column, come back with it.
 
 **Changed**
 - A column's Trend settings in Format hold both choices: under the number, or in a column of its own.
@@ -13,6 +13,10 @@ All notable changes to Totals Table. Versions follow [Semantic Versioning](https
 - Hide formatting in a column's menu is now Hide colors.
 - Format says in words why a column totals the way it does, instead of giving a rule number, and Trends no longer shows as On before a number is picked.
 - The default Freeze choice is called Automatic, with a note on what it freezes.
+
+**Fixed**
+- Choosing a saved layout that also switches a column's parameter kept the column but dropped the filter saved on it, so the table showed every row.
+- A long layout name no longer spills out of a narrow toolbar or pushes its buttons off the edge.
 
 ## 1.13.0 (2026-12-28)
 

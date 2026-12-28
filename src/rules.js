@@ -224,7 +224,7 @@
     const w = n && rulesDoc && rulesDoc.rules && rulesDoc.rules[n - 1] ? rulesDoc.rules[n - 1].when : null;
     if (!w) return 'automatic';
     const k = ['equals', 'startsWith', 'endsWith', 'contains'].find(x => w[x] != null);
-    return 'from your totals rules, for names ' + { equals: 'that are', startsWith: 'starting with', endsWith: 'ending with', contains: 'containing' }[k] + ' "' + String(w[k]).trim() + '"';
+    return 'set by your rule for' + { equals: '', startsWith: ' names starting with', endsWith: ' names ending with', contains: ' names containing' }[k] + ' "' + String(w[k]).trim() + '"';
   }
 
   function describeTotal(t, columns) {

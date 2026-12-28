@@ -467,7 +467,12 @@
         this.timing = timing;
         // Without browser storage, layouts live only in memory, so they aren't reloaded (and wiped) on every
         // data refresh.
-        if (first && (!this.layoutLoaded || this.storageOk !== false)) { this.loadLocalLayout(); this.loadPresets(); this.layoutLoaded = true; }
+        if (first && (!this.layoutLoaded || this.storageOk !== false)) {
+          const was = JSON.stringify(cleanLayout(this.local));
+          this.loadLocalLayout(); this.loadPresets(); this.layoutLoaded = true;
+          // Another tab changed the layout: these steps would undo its changes too.
+          if (!this.authoring && was !== JSON.stringify(cleanLayout(this.local))) this.undos = [];
+        }
         if (!this.collapseReady) { this.collapse = this.loadCollapse(); this.collapseReady = true; }
         this.refresh();
         if (done) this.setStatus(null);
@@ -577,7 +582,7 @@
     // What the table looked like before a change. Steps last for this session. "more" also keeps what applying a
     // saved layout or resetting changes: the layout in use, collapsed groups and, when asked, filters and parameters.
     undoPoint(name, more) {
-      const s = { name, author: this.authoring, seen: this.arrangement(), layout: JSON.stringify(this.authoring ? this.cfg.layout : this.local), groups: JSON.stringify(this.cfg.colGroups) };
+      const s = { name, author: this.authoring, had: Object.assign({}, this.filters), shown: this.filterShown, seen: this.arrangement(), layout: JSON.stringify(this.authoring ? this.cfg.layout : this.local), groups: JSON.stringify(this.cfg.colGroups) };
       if (more) {
         const p = this.presets || {};
         s.more = { active: p.active || null, kind: p.kind, applied: p.applied || null, collapse: this.collapseToJSON(), filters: more.filters ? cleanFilters(this.filters) : null, params: more.params ? this.captureParams() : null };
@@ -592,9 +597,21 @@
       this.undos = (this.undos || []).concat(s).slice(-MAX_UNDO);
     }
 
+    // Once a change is made: a step that changed nothing is dropped, and filters the change removed are kept with it.
+    settleUndo(s) {
+      if (!(this.undos || []).includes(s)) return;
+      const m = s.more;
+      if (m && s.seen === this.arrangement()) {
+        const now = this.undoPoint('', { filters: m.filters, params: m.params }).more;
+        if (JSON.stringify(m) === JSON.stringify(now)) { this.undos = this.undos.filter(x => x !== s); return this.renderBar(); }
+      }
+      s.dropped = m && m.filters ? [] : Object.keys(s.had).filter(k => !this.filters[k]).map(k => [k, s.had[k], (s.shown || {})[k]]);
+    }
+
     undoLayout() {
       const s = (this.undos || []).pop();
       if (!s || !this.canEditLayout() || s.author !== this.authoring) return;
+      const onButton = document.activeElement === this.el.querySelector('.tp-undo');
       this.closePop();
       this.range = null;
       if (this.authoring) {
@@ -608,8 +625,15 @@
         this.collapse = this.collapseFrom(m.collapse);
         this.persistCollapse();
         if (m.filters) { this.filters = m.filters; this.filterShown = null; }
+        if (m.params) this.restoring = true;
+      }
+      // Filters the change took away come back, unless the column has been switched to another field since.
+      for (const [k, f, was] of s.dropped || []) {
+        const c = this.colDef(k), p = c && this.paramFor(c);
+        if (c && !this.filters[k] && (p ? p.value : '') === was) this.filters[k] = f;
       }
       this.refresh();
+      if (onButton && !this.undos.length) this.scroller.focus({ preventScroll: true });
       this.say('Undid ' + s.name);
       if (m && m.params) return this.restoreParams(m.params);
     }
@@ -644,16 +668,19 @@
       }
       this.addUndo(before);
       this.refresh();
+      this.settleUndo(before);
     }
 
     resetLocal() {
-      this.addUndo(this.undoPoint('resetting the layout', {}));
+      const before = this.undoPoint('resetting the layout', {});
+      this.addUndo(before);
       this.local = null;
       this.collapse = this.defaultCollapse();
       try { localStorage.removeItem(this.collapseKey()); } catch (e) { /* storage blocked */ }
       if (this.presets && this.presets.active) { this.presets.active = null; this.savePresets(); }
       try { localStorage.removeItem(this.layoutKey()); } catch (e) { /* storage blocked */ }
       this.refresh();
+      this.settleUndo(before);
     }
 
     orderedKeys() {
@@ -1631,10 +1658,11 @@
       // Table filters belong to what a column shows: hiding the column, or switching its field with a parameter, drops them.
       const shownNow = {};
       for (const c of cols) if (!c.virtual) { const p = this.paramFor(c); shownNow[c.key] = p ? p.value : ''; }
-      for (const k of Object.keys(this.filters)) {
+      // Not while a saved layout is still setting its parameters: its filters belong to what the columns will show.
+      if (!this.restoring) for (const k of Object.keys(this.filters)) {
         if (!(k in shownNow) || (this.filterShown && k in this.filterShown && this.filterShown[k] !== shownNow[k])) delete this.filters[k];
       }
-      this.filterShown = shownNow;
+      if (!this.restoring) this.filterShown = shownNow;
 
       const idx = this.filterRows(cols);
       this.fillVirtual(idx, cols);
@@ -2252,7 +2280,7 @@
         chip.hidden = false;
         chip.dataset.mode = 'menu';
         chip.textContent = 'Layout: ' + act.name + (this.presetEdited(act) ? ' (edited)' : '');
-        chip.title = 'Your saved layout. Click for layouts.';
+        chip.title = chip.textContent + '. Click for layouts.';
       } else {
         chip.hidden = !(this.local && Object.keys(this.local).length) || this.authoring;
         chip.dataset.mode = 'reset';
@@ -2578,7 +2606,7 @@
       const t = c.total;
       if (!t) return '';
       if (!this.authoring) return t.problem ? '' : t.text;
-      return t.text + (t.problem ? ': ' + t.problem : '') + (t.note ? '. ' + t.note : '') + (t.source === 'override' || t.source === 'rule' ? ' (' + R.whyTotal(t, this.cfg.rules && this.cfg.rules.doc) + ')' : '');
+      return t.text + (t.problem ? ': ' + t.problem : '') + (t.note ? '. ' + t.note : '') + (t.source === 'override' || t.source === 'rule' ? ', ' + R.whyTotal(t, this.cfg.rules && this.cfg.rules.doc) : '');
     }
 
     // The row color from the leftmost column with a whole-row rule, as a style; '' when none applies.
@@ -4073,7 +4101,8 @@
       const out = {};
       for (const n of this.layoutParamNames()) {
         const p = this.params.find(x => x.name.toLowerCase() === n.toLowerCase());
-        const v = p.raw;
+        const due = this.pendingParams && Object.keys(this.pendingParams).find(k => k.toLowerCase() === n.toLowerCase());
+        const v = due ? this.pendingParams[due] : p.raw;
         if (v === null || v === undefined || typeof v === 'object') out[p.name] = p.value;
         else out[p.name] = v;
       }
@@ -4081,12 +4110,21 @@
     }
 
     // Sets saved parameter values (only those that differ). Values no longer allowed are skipped with a note.
-    async restoreParams(saved) {
+    // One set at a time: Undo during a layout switch waits for the switch, then sets the old values back.
+    restoreParams(saved) {
+      const turn = this.restoreTurn = (this.restoreTurn || 0) + 1;
+      this.restoring = true;
+      this.pendingParams = Object.assign({}, this.pendingParams, saved);
+      const run = (this.restoreQueue || Promise.resolve()).then(() => this.setParams(saved, turn)).catch(e => { if (turn === this.restoreTurn) { this.restoring = false; this.pendingParams = null; } throw e; });
+      this.restoreQueue = run.catch(() => {});
+      return run;
+    }
+
+    async setParams(saved, turn) {
       let failed = 0, changed = 0;
       // Only parameters that decide what columns show today; anything else in a saved or imported layout is ignored.
       await this.loadParams();
       const allowed = new Set(this.layoutParamNames().map(n => n.toLowerCase()));
-      this.restoring = true;
       for (const [name, value] of Object.entries(saved || {})) {
         if (!allowed.has(name.toLowerCase())) continue;
         const obj = (this.paramObjs || []).find(p => p.name.toLowerCase() === name.toLowerCase());
@@ -4095,8 +4133,10 @@
         if (cur && (String(cur.raw) === String(value) || String(cur.value) === String(value))) continue;
         try { await obj.changeValueAsync(value); changed++; } catch (e) { failed++; }
       }
-      this.restoring = false;
-      if (changed) await this.onParamChanged(); else this.renderBar();
+      if (turn === this.restoreTurn) {
+        if (changed) await this.loadParams();
+        if (turn === this.restoreTurn) { this.restoring = false; this.pendingParams = null; this.refresh(); }
+      }
       if (failed) this.flash('Some saved column settings could not be restored, so the dashboard keeps its current choice for them.');
     }
 
@@ -4180,7 +4220,9 @@
       const pool = kind === 'shared' ? this.sharedList() : this.presets.list;
       const p = pool.find(x => x.name === name);
       if (!p) return;
-      this.addUndo(this.undoPoint('switching to layout "' + name + '"', { filters: !!p.filters, params: !!(p.params && Object.keys(p.params).length) }));
+      const setsParams = !!(p.params && Object.keys(p.params).length);
+      const before = this.undoPoint('switching to layout "' + name + '"', { filters: !!p.filters || setsParams, params: setsParams });
+      this.addUndo(before);
       if (this.authoring) {
         // For an author, a shared layout becomes the workbook's own arrangement, ready to adjust and update.
         this.cfg.layout = Object.assign(defaults().layout, JSON.parse(JSON.stringify(p.layout || {})), { collapseLevels: this.cfg.layout.collapseLevels || [] });
@@ -4195,10 +4237,12 @@
       // Layouts saved with table filters bring them back; older ones leave the current filters alone.
       if (p.filters) { this.filters = cleanFilters(p.filters); this.filterShown = null; }
       // While its parameters are being set, the layout isn't shown as edited.
-      if (p.params && Object.keys(p.params).length) this.restoring = true;
+      if (setsParams) this.restoring = true;
       this.refresh();
       // Then set the column parameters the layout was saved with, which also updates the dashboard's controls.
-      if (p.params && Object.keys(p.params).length) return this.restoreParams(p.params);
+      const done = setsParams ? this.restoreParams(p.params) : null;
+      this.settleUndo(before);
+      if (done) return done;
     }
 
     snapshotEntry(name) {
