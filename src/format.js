@@ -1063,7 +1063,7 @@
       const doc = R.validateRules(JSON.parse(text));
       cfg.rules = { doc, source, importedAt: new Date().toISOString() };
       renderRules();
-      $('msg').textContent = 'Rules loaded. Click Save to keep them in this workbook.';
+      $('msg').textContent = 'Rules loaded. Click Apply or Save and close to keep them in this workbook.';
     } catch (e) {
       $('rulesError').hidden = false;
       $('rulesError').textContent = 'Could not use these rules: ' + e.message;
@@ -1083,20 +1083,24 @@
 
   // ---------- save ----------
 
-  async function save() {
+  // Apply saves and leaves the window open; the table redraws from Tableau's settings event.
+  async function save(close) {
     readSimple();
-    $('save').disabled = true;
-    $('msg').textContent = 'Saving…';
+    const st = tableau.extensions.settings, before = st.get('tp-config');
+    const busy = on => { $('save').disabled = $('apply').disabled = on; };
+    busy(true);
+    $('msg').textContent = close ? 'Saving…' : 'Applying…';
     try {
-      const json = JSON.stringify(cfg);
-      tableau.extensions.settings.set('tp-config', json);
-      await tableau.extensions.settings.saveAsync();
-      tableau.extensions.ui.closeDialog('saved');
+      st.set('tp-config', JSON.stringify(cfg));
+      await st.saveAsync();
+      if (close) return tableau.extensions.ui.closeDialog('saved');
+      $('msg').textContent = 'Applied at ' + new Date().toLocaleTimeString() + '. Cancel now drops only changes made after this.';
     } catch (e) {
+      try { if (before != null) st.set('tp-config', before); else st.erase('tp-config'); } catch (x) { /* the failed value is never saved */ }
       const note = R.settingsSizeNote(JSON.stringify(cfg));
-      $('msg').textContent = 'Could not save: ' + ((e && e.message) || e) + (note ? ' ' + note : '');
-      $('save').disabled = false;
+      $('msg').textContent = 'Not saved, and your changes are still here: ' + ((e && e.message) || e) + (note ? ' ' + note : '');
     }
+    busy(false);
   }
 
   function wire() {
@@ -1153,7 +1157,8 @@
     ['stDensity', 'stSize'].forEach(id => $(id).addEventListener('change', rowPxUi));
     $('stRowPx').addEventListener('input', rowPxUi);
     $('stReset').addEventListener('click', () => { cfg.style = TPDefaults().style; renderStyle(); });
-    $('save').addEventListener('click', save);
+    $('save').addEventListener('click', () => save(true));
+    $('apply').addEventListener('click', () => save(false));
     $('cancel').addEventListener('click', () => tableau.extensions.ui.closeDialog(''));
   }
 
