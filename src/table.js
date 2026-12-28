@@ -6,6 +6,9 @@
   const SETTINGS_KEY = 'tp-config';
   const OVERSCAN = 12;
   const UNIT = { K: 1e3, M: 1e6, B: 1e9 };
+  // Undo keeps this many steps, each named by what it changed.
+  const MAX_UNDO = 20;
+  const UNDO_NAMES = { order: 'moving columns', hidden: 'hiding or showing columns', widths: 'resizing a column', freeze: 'freezing columns', sort: 'sorting', labels: 'renaming a column', groupBy: 'changing subtotals', topN: 'changing the rows shown', calc: 'adding or removing a column', pct: 'adding or removing a column', weights: 'changing a total', cfOff: 'hiding or showing colors', hideGroups: 'hiding or showing group headers' };
   const NAV_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'F2', 'F10', 'ContextMenu']);
   const MIN_W = 48;
   const FREEZE_MAX = 0.6;
@@ -38,7 +41,7 @@
   // How many stacked lines fit in a row of this height.
   const linesFit = (h, size) => Math.max(1, Math.floor((h - 6) / (size === 'large' ? 17 : size === 'small' ? 14 : 15)));
   // Semantic version (MAJOR.MINOR.PATCH); see CHANGELOG.md. The ?v= tags in the HTML are only for browser caches.
-  const VERSION = '1.13.0';
+  const VERSION = '1.14.0';
   const calcKey = d => d.kind === 'rank' ? '__rank:' + (d.dir || 'desc') + ':' + d.src : d.kind === 'run' || d.kind === 'pgrp' ? '__' + d.kind + ':' + d.src : '__' + d.kind + ':' + d.src + '|' + d.other;
 
   function defaults() {
@@ -277,8 +280,18 @@
 
     loadConfig() {
       let saved = null;
-      try { saved = JSON.parse(tableau.extensions.settings.get(SETTINGS_KEY) || 'null'); } catch (e) { saved = null; }
+      const json = tableau.extensions.settings.get(SETTINGS_KEY) || '';
+      try { saved = JSON.parse(json || 'null'); } catch (e) { saved = null; }
+      const was = this.cfg ? this.cfg.layout.collapseLevels || [] : [];
       this.cfg = mergeConfig(saved);
+      // Settings changed somewhere else, such as Format: earlier steps no longer fit them, so Undo starts over.
+      if (json !== this.settingsJson) { this.settingsJson = json; this.undos = []; }
+      // An author sees a level start collapsed, or open again, as soon as that is changed in Format.
+      if (this.collapse && this.authoring) {
+        const now = this.cfg.layout.collapseLevels || [];
+        now.forEach(k => { if (!was.includes(k)) this.collapse.levels.add(k); });
+        was.forEach(k => { if (!now.includes(k)) this.collapse.levels.delete(k); });
+      }
       this.applyStyle();
       if (this.authoring) this.warnSize(tableau.extensions.settings.get(SETTINGS_KEY) || '');
     }
@@ -408,6 +421,7 @@
       if (!this.authoring) return;
       const json = JSON.stringify(this.cfg);
       tableau.extensions.settings.set(SETTINGS_KEY, json);
+      this.settingsJson = json;
       const note = this.warnSize(json);
       clearTimeout(this.saveTimer);
       this.saveTimer = setTimeout(() => tableau.extensions.settings.saveAsync().catch(e => this.flash('Could not save: ' + e.message + (note ? ' ' + note : ''))), 600);
@@ -558,8 +572,51 @@
     // labels and widths aren't copied into a viewer's saved layout.
     ownLayout() { return (this.authoring ? this.cfg.layout : this.local) || {}; }
 
+    // ---------- undo ----------
+
+    // What the table looked like before a change. Steps last for this session. "more" also keeps what applying a
+    // saved layout or resetting changes: the layout in use, collapsed groups and, when asked, filters and parameters.
+    undoPoint(name, more) {
+      const s = { name, author: this.authoring, seen: this.arrangement(), layout: JSON.stringify(this.authoring ? this.cfg.layout : this.local), groups: JSON.stringify(this.cfg.colGroups) };
+      if (more) {
+        const p = this.presets || {};
+        s.more = { active: p.active || null, kind: p.kind, applied: p.applied || null, collapse: this.collapseToJSON(), filters: more.filters ? cleanFilters(this.filters) : null, params: more.params ? this.captureParams() : null };
+      }
+      return s;
+    }
+
+    arrangement() { return JSON.stringify([this.layout, this.cfg.colGroups]); }
+
+    addUndo(s) {
+      if (!s.more && s.seen === this.arrangement()) return;
+      this.undos = (this.undos || []).concat(s).slice(-MAX_UNDO);
+    }
+
+    undoLayout() {
+      const s = (this.undos || []).pop();
+      if (!s || !this.canEditLayout() || s.author !== this.authoring) return;
+      this.closePop();
+      this.range = null;
+      if (this.authoring) {
+        this.cfg.layout = JSON.parse(s.layout);
+        this.cfg.colGroups = JSON.parse(s.groups);
+        this.saveConfig();
+      } else this.setLocal(JSON.parse(s.layout));
+      const m = s.more;
+      if (m) {
+        if (this.presets) { Object.assign(this.presets, { active: m.active, kind: m.kind, applied: m.applied }); this.savePresets(); }
+        this.collapse = this.collapseFrom(m.collapse);
+        this.persistCollapse();
+        if (m.filters) { this.filters = m.filters; this.filterShown = null; }
+      }
+      this.refresh();
+      this.say('Undid ' + s.name);
+      if (m && m.params) return this.restoreParams(m.params);
+    }
+
     updateLayout(patch) {
       if (!this.canEditLayout()) return;
+      const before = this.undoPoint(UNDO_NAMES[Object.keys(patch)[0]] || 'the last change');
       // A saved order names the split field, not the chart column, so the field keeps its place when the split is off.
       const mxs = Object.values((this.store && this.store.mixes) || {});
       if (mxs.length && patch && Array.isArray(patch.order)) {
@@ -585,10 +642,12 @@
         this.local = Object.assign({}, this.local || {}, patch);
         try { localStorage.setItem(this.layoutKey(), JSON.stringify(this.local)); } catch (e) { /* storage blocked */ }
       }
+      this.addUndo(before);
       this.refresh();
     }
 
     resetLocal() {
+      this.addUndo(this.undoPoint('resetting the layout', {}));
       this.local = null;
       this.collapse = this.defaultCollapse();
       try { localStorage.removeItem(this.collapseKey()); } catch (e) { /* storage blocked */ }
@@ -1628,10 +1687,12 @@
 
     setGroups(change) {
       if (!this.authoring) return;
+      const before = this.undoPoint('changing column groups');
       const g = Object.assign({}, this.cfg.colGroups);
       change(g);
       Object.keys(g).forEach(k => { if (!g[k]) delete g[k]; });
       this.cfg.colGroups = g;
+      this.addUndo(before);
       this.saveConfig();
       this.refresh();
     }
@@ -2050,6 +2111,7 @@
           <span class="tp-vfs"></span>
           <span class="tp-spacer"></span>
           <button class="tp-chip tp-lchip" type="button" hidden title="Your column changes are saved in this browser only">Custom layout · Reset</button>
+          <button class="tp-icon tp-undo" type="button" hidden>${ICONS.undo}</button>
           <button class="tp-icon tp-lay" type="button" title="Saved layouts" aria-label="Layouts" aria-haspopup="dialog" hidden>${ICONS.lay}<span class="tp-lword">Layouts</span></button>
           <button class="tp-icon tp-cols" type="button" title="Show and hide columns" aria-label="Show and hide columns" aria-haspopup="dialog">${ICONS.cols}</button>
           <button class="tp-icon tp-dl" type="button" title="Download" aria-label="Download" aria-haspopup="menu">${ICONS.dl}</button>
@@ -2087,6 +2149,7 @@
       window.addEventListener('resize', () => this.refresh());
       this.searchEl.addEventListener('input', () => { clearTimeout(this.searchT); this.searchT = setTimeout(() => { this.search = this.searchEl.value.trim(); this.range = null; this.refresh(); }, 150); });
       q('.tp-lchip').addEventListener('click', e => { if (e.currentTarget.dataset.mode === 'menu') this.openPresets(e.currentTarget); else this.resetLocal(); });
+      q('.tp-undo').addEventListener('click', () => { this.undoLayout(); if (!(this.undos || []).length) this.scroller.focus({ preventScroll: true }); });
       q('.tp-lay').addEventListener('click', e => this.openPresets(e.currentTarget));
       q('.tp-vfs').addEventListener('click', e => {
         if (e.target.closest('button[data-all]')) { this.clearFilters(); this.scroller.focus({ preventScroll: true }); return; }
@@ -2180,6 +2243,9 @@
       q('.tp-cols').hidden = !this.canEditLayout();
       const chip = q('.tp-lchip');
       const act = this.presets && this.activePreset();
+      const last = this.canEditLayout() && (this.undos || []).slice(-1)[0];
+      q('.tp-undo').hidden = !last;
+      if (last) { q('.tp-undo').title = 'Undo ' + last.name + ' (Ctrl+Z)'; q('.tp-undo').setAttribute('aria-label', 'Undo ' + last.name); }
       q('.tp-lay').hidden = !this.presets || !(this.authoring || this.cfg.allowViewerLayout);
       q('.tp-lay').title = this.authoring ? 'Shared layouts' : 'Saved layouts';
       if (act) {
@@ -2347,7 +2413,7 @@
     cfDescribe(c) {
       const r = this.cfg.cf[c.key];
       if (!r || !r.type) return '';
-      if ((this.layout.cfOff || []).includes(c.key)) return '\nFormatting: hidden' + (this.canEditLayout() ? ' (column menu → Show formatting)' : '');
+      if ((this.layout.cfOff || []).includes(c.key)) return '\nColors: hidden' + (this.canEditLayout() ? ' (column menu → Show colors)' : '');
       if (r.type === 'bars') return '\nFormatting: data bars';
       if (r.type === 'values') return '\nFormatting: colors by value';
       if (r.type === 'dups') return '\nFormatting: flags values that appear more than once';
@@ -2512,7 +2578,7 @@
       const t = c.total;
       if (!t) return '';
       if (!this.authoring) return t.problem ? '' : t.text;
-      return t.text + (t.problem ? ': ' + t.problem : '') + (t.note ? '. ' + t.note : '') + (t.source === 'override' ? ' (set for this column)' : t.source === 'rule' ? ' (' + t.label + ')' : '');
+      return t.text + (t.problem ? ': ' + t.problem : '') + (t.note ? '. ' + t.note : '') + (t.source === 'override' || t.source === 'rule' ? ' (' + R.whyTotal(t, this.cfg.rules && this.cfg.rules.doc) + ')' : '');
     }
 
     // The row color from the leftmost column with a whole-row rule, as a style; '' when none applies.
@@ -3817,6 +3883,11 @@
     }
 
     onKey(e) {
+      // Text boxes keep their own undo, and an open menu keeps the keyboard.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && this.pop.hidden && (this.undos || []).length && !(e.target.closest && e.target.closest('input, textarea, select'))) {
+        e.preventDefault();
+        return this.undoLayout();
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !e.target.closest('input')) {
         // Text selected in the details panel copies as usual.
         const ts = window.getSelection();
@@ -4041,7 +4112,7 @@
     // Collapse state is whole levels plus exceptions, so groups that appear in new data follow their level.
     emptyCollapse() { return { levels: new Set(), open: new Set(), closed: new Set() }; }
 
-    // What an author ticked as "Viewers start with this level collapsed".
+    // The levels an author set, in Format, to start collapsed.
     defaultCollapse() {
       const s = this.emptyCollapse();
       for (const k of this.cfg.layout.collapseLevels || []) s.levels.add(k);
@@ -4065,7 +4136,7 @@
     }
 
     // Viewers keep what they leave collapsed across visits, without it counting as a layout change.
-    // Authors' collapsing lasts for the session; the default for viewers is set on purpose from the column menu.
+    // Authors' collapsing lasts for the session; the default for viewers is set on purpose in Format.
     persistCollapse() {
       if (this.authoring || !this.cfg.allowViewerLayout) return;
       try { localStorage.setItem(this.collapseKey(), JSON.stringify(this.collapseToJSON())); } catch (e) { /* storage blocked */ }
@@ -4109,6 +4180,7 @@
       const pool = kind === 'shared' ? this.sharedList() : this.presets.list;
       const p = pool.find(x => x.name === name);
       if (!p) return;
+      this.addUndo(this.undoPoint('switching to layout "' + name + '"', { filters: !!p.filters, params: !!(p.params && Object.keys(p.params).length) }));
       if (this.authoring) {
         // For an author, a shared layout becomes the workbook's own arrangement, ready to adjust and update.
         this.cfg.layout = Object.assign(defaults().layout, JSON.parse(JSON.stringify(p.layout || {})), { collapseLevels: this.cfg.layout.collapseLevels || [] });
@@ -4391,13 +4463,12 @@
           !c.isNum && gl < 0 && gk.length < MAX_LEVELS ? ['group', gk.length ? 'Add subtotal level ' + (gk.length + 1) : 'Subtotal by this column'] : null,
           gl >= 0 ? ['ungroup', gk.length > 1 ? 'Remove subtotal level ' + (gl + 1) : 'Remove subtotals'] : null,
           gl >= 0 ? ['collapse-all', 'Collapse all'] : null,
-          gl >= 0 ? ['expand-all', 'Expand all'] : null,
-          gl >= 0 && this.authoring ? ['collapse-default', ((this.cfg.layout.collapseLevels || []).includes(c.key) ? '✓ ' : '') + 'Viewers start with this level collapsed'] : null);
+          gl >= 0 ? ['expand-all', 'Expand all'] : null);
         options.push(['rename', 'Rename…'], (this.authoring ? lay.labels && lay.labels[c.key] : this.local && this.local.labels && this.local.labels[c.key]) ? ['unrename', 'Reset name'] : null);
-        // Viewers can hide formatting they find distracting; it's saved with their layout.
+        // Viewers can hide colors and data bars they find distracting; it's saved with their layout.
         if (this.cfg.cf[c.key] && this.cfg.cf[c.key].type) {
           const off = (lay.cfOff || []).includes(c.key);
-          options.push([off ? 'cf-show' : 'cf-hide', off ? 'Show formatting' : 'Hide formatting']);
+          options.push([off ? 'cf-show' : 'cf-hide', off ? 'Show colors' : 'Hide colors']);
         }
         if (this.authoring && !c.virtual) {
           const cur = this.cfg.colGroups[c.key];
@@ -4633,13 +4704,6 @@
           this.computeView();
           this.renderBody(true);
           return;
-        }
-        // Authors choose, on purpose, which levels viewers start with collapsed.
-        case 'collapse-default': {
-          const levels = this.cfg.layout.collapseLevels || [];
-          const on = levels.includes(c.key);
-          if (on) this.collapse.levels.delete(c.key); else this.collapse.levels.add(c.key);
-          return this.updateLayout({ collapseLevels: on ? levels.filter(k => k !== c.key) : levels.concat(c.key) });
         }
         case 'unrename': {
           const labels = Object.assign({}, this.authoring ? lay.labels : (this.local && this.local.labels) || {});
@@ -5115,6 +5179,7 @@
   }
 
   const ICONS = {
+    undo: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M5.5 2.5 2.5 5.5l3 3M2.5 5.5H9a4 4 0 0 1 0 8H5.5"/></svg>',
     dl: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 1a.75.75 0 0 1 .75.75v6.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.22 2.22V1.75A.75.75 0 0 1 8 1ZM2.75 12a.75.75 0 0 1 .75.75v.75h9v-.75a.75.75 0 0 1 1.5 0v1.5a.75.75 0 0 1-.75.75H2.75a.75.75 0 0 1-.75-.75v-1.5a.75.75 0 0 1 .75-.75Z"/></svg>',
     lay: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4 1.5h8A1.5 1.5 0 0 1 13.5 3v11.2a.6.6 0 0 1-.95.49L8 11.5l-4.55 3.19a.6.6 0 0 1-.95-.49V3A1.5 1.5 0 0 1 4 1.5Zm0 1.5v9.9l3.57-2.5a.75.75 0 0 1 .86 0L12 12.9V3Z"/></svg>',
     cols: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M1.75 2h12.5a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75H1.75a.75.75 0 0 1-.75-.75V2.75A.75.75 0 0 1 1.75 2Zm.75 1.5v9h3v-9Zm4.5 0v9h2v-9Zm3.5 0v9h3v-9Z"/></svg>',
