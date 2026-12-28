@@ -7,14 +7,12 @@
   let applied = false, cur = 0, moreOpen = false;
   let cfg, cols, params, sheet, legacyAtOpen = false, splitShown = false, savedSort = null, srcValues = {}, splitInfo = null, tpsPalettes = [];
   const MIX_PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
-  const TAB_KEY = 'totals-table-format-tab';
+  const TAB_KEY = 'totals-table-format-section';
   const HEX = /^#[0-9a-f]{6}$/i;
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
-  // Sections, and where each tab of versions before 1.13.0 went, for the last one remembered in this browser.
   const TABS = ['columns', 'layout', 'charts', 'viewers', 'appearance'];
-  const OLD_TABS = { display: 'layout', formatting: 'columns', style: 'appearance', rules: 'layout', download: 'viewers' };
 
   function showTab(name) {
     document.querySelectorAll('nav [data-tab]').forEach(t => t.setAttribute('aria-current', String(t.dataset.tab === name)));
@@ -1317,7 +1315,6 @@
     try { tab = localStorage.getItem(TAB_KEY) || ''; } catch (e) { /* storage blocked */ }
     const fi = f ? cols.findIndex(c => c.key === f.col) : -1;
     if (fi >= 0) cur = fi;
-    tab = OLD_TABS[tab] || tab;
     showTab(f && f.tab === 'columns' ? 'columns' : TABS.includes(tab) ? tab : 'columns');
     if (fi >= 0) { const el = document.querySelector('#colRows select[data-k="total"]'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }
   }).catch(e => { $('msg').textContent = 'Could not open: ' + ((e && e.message) || e); });

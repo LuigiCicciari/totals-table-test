@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Totals Table: Format</title>
-  <link rel="stylesheet" href="css/format.css?v=202612282000">
+  <link rel="stylesheet" href="css/format.css?v=202612282100">
 </head>
 <body>
   <header>
@@ -167,6 +167,12 @@
             <label class="field">Rows the numbers count <select id="scopeField"><option value="">All rows on the sheet</option></select></label>
             <label class="field">Trend rows <select id="trendWindow"><option value="">All rows on the sheet</option></select></label>
           </div>
+          <p class="small"><b>Example:</b> a viewer picks one week, December 8 to 14, and the trend should show the 6 weeks up to it.</p>
+          <table class="cols small"><thead><tr><th>Setting</th><th>Field picked</th><th>What it covers</th></tr></thead><tbody>
+            <tr><td>Rows the numbers count</td><td>In range</td><td>Sales and its total: December 8 to 14</td></tr>
+            <tr><td>Trend rows</td><td>Trend weeks</td><td>The trend: November 3 to December 14</td></tr>
+          </tbody></table>
+          <p class="muted small">The sheet's own filter has to let both ranges through. "Trends with two date ranges" in How to use Totals Table, linked at the top, has the calculations step by step.</p>
           <p class="muted small" id="scopeNote" role="status"></p>
         </div>
       </details>
@@ -275,10 +281,10 @@
   </footer>
 
   <script src="lib/tableau.extensions.1.latest.min.js"></script>
-  <script src="src/boot.js?v=202612282000"></script>
-  <script src="src/rules.js?v=202612282000"></script>
-  <script src="src/exporter.js?v=202612282000"></script>
-  <script src="src/table.js?v=202612282000"></script>
-  <script src="src/format.js?v=202612282000"></script>
+  <script src="src/boot.js?v=202612282100"></script>
+  <script src="src/rules.js?v=202612282100"></script>
+  <script src="src/exporter.js?v=202612282100"></script>
+  <script src="src/table.js?v=202612282100"></script>
+  <script src="src/format.js?v=202612282100"></script>
 </body>
 </html>
